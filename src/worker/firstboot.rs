@@ -127,12 +127,12 @@ pub fn run_firstboot<R: CommandRunner>(runner: &mut R, root: &Path) -> Result<()
     for link in &links {
         if !link.up {
             eprintln!(
-                "{} is administratively down; OpenRC networking will bring it up",
+                "{} is administratively down; dhcpcd will bring it up",
                 link.name
             );
         } else if !link.carrier {
             eprintln!(
-                "{} is up without carrier; OpenRC networking will configure it",
+                "{} is up without carrier; dhcpcd will configure it",
                 link.name
             );
         }
@@ -299,77 +299,50 @@ fn resolve_links(output: &str, macs: &[String]) -> io::Result<Vec<Link>> {
     macs.iter().map(|mac| resolve_link(output, mac)).collect()
 }
 
-pub fn rewrite_ifupdown<F>(input: &str, mut get_ethx_by_mac: F) -> Vec<u8>
-where
-    F: FnMut(&str) -> Option<String>,
-{
-    rewrite_ifupdown_fallible(input, |mac| Ok(get_ethx_by_mac(mac)))
-        .expect("the public ifupdown resolver is infallible")
-}
-
-fn rewrite_ifupdown_fallible<F>(input: &str, mut get_ethx_by_mac: F) -> io::Result<Vec<u8>>
+fn rewrite_dhcpcd_fallible<F>(input: &str, mut get_ethx_by_mac: F) -> io::Result<Vec<u8>>
 where
     F: FnMut(&str) -> io::Result<Option<String>>,
 {
     let mut current_eth = None;
     let mut output = String::new();
-
     for line in input.lines() {
-        let mut line = line.to_owned();
         if let Some(mac) = line.strip_prefix("# mac ") {
             current_eth = get_ethx_by_mac(mac)?;
-            output.push_str(&line);
+            output.push_str(line);
             output.push('\n');
-            continue;
+        } else if let Some(eth) = current_eth.as_deref()
+            && line.starts_with("interface ")
+        {
+            output.push_str(&format!("interface {eth}\n"));
+        } else {
+            output.push_str(line);
+            output.push('\n');
         }
-
-        if let Some(eth) = current_eth.as_deref() {
-            if line.starts_with("iface ")
-                || line.starts_with("auto ")
-                || line.starts_with("allow-hotplug ")
-            {
-                let mut fields: Vec<&str> = line.split_whitespace().collect();
-                if fields.len() >= 2 {
-                    fields[1] = eth;
-                    line = fields.join(" ");
-                }
-            } else if line.starts_with("    post-up ip ")
-                && let Some((before, after)) = line.split_once(" dev ")
-            {
-                let suffix = after
-                    .find(char::is_whitespace)
-                    .map_or("", |index| &after[index..]);
-                line = format!("{before} dev {eth}{suffix}");
-            }
-        }
-
-        output.push_str(&line);
-        output.push('\n');
     }
     Ok(output.into_bytes())
 }
 
 fn read_network_configuration(root: &Path) -> io::Result<(PathBuf, String, Vec<String>)> {
-    let interfaces = root.join("etc/network/interfaces");
-    validate_planned_file(&interfaces).map_err(io::Error::other)?;
+    let configuration = root.join("etc/dhcpcd.conf");
+    validate_planned_file(&configuration).map_err(io::Error::other)?;
 
-    let input = fs::read_to_string(&interfaces)?;
+    let input = fs::read_to_string(&configuration)?;
     let mut macs = Vec::new();
     for mac in input.lines().filter_map(|line| line.strip_prefix("# mac ")) {
         let mac = mac.to_ascii_lowercase();
         if !super::initrd_network::valid_mac(&mac) || macs.contains(&mac) {
             return Err(io::Error::other(
-                "invalid or repeated MAC in generated Alpine interfaces file",
+                "invalid or repeated MAC in generated Alpine dhcpcd file",
             ));
         }
         macs.push(mac);
     }
     if macs.is_empty() {
         return Err(io::Error::other(
-            "generated Alpine interfaces file has no planned MAC addresses",
+            "generated Alpine dhcpcd file has no planned MAC addresses",
         ));
     }
-    Ok((interfaces, input, macs))
+    Ok((configuration, input, macs))
 }
 
 fn publish_fixes(
@@ -378,7 +351,7 @@ fn publish_fixes(
     macs: &[String],
     links: &[Link],
 ) -> io::Result<()> {
-    let output = rewrite_ifupdown_fallible(input, |mac| {
+    let output = rewrite_dhcpcd_fallible(input, |mac| {
         macs.iter()
             .zip(links)
             .find(|(planned, _)| planned.eq_ignore_ascii_case(mac))
@@ -397,7 +370,7 @@ fn remove_if_exists(path: &Path) -> io::Result<()> {
     }
 }
 
-const OPENRC_FIRSTBOOT_SERVICE: &str = "#!/sbin/openrc-run\ndescription=\"Resolve Alpine network interface names by MAC\"\n\ndepend() {\n    need localmount\n    after bootmisc hwdrivers modules dev-settle\n    before net networking dhcpcd\n}\n\nstart() {\n    /usr/local/bin/rustaller-worker firstboot-fix\n}\n\nstart_post() {\n    /usr/local/bin/rustaller-worker cleanup-openrc\n}\n";
+const OPENRC_FIRSTBOOT_SERVICE: &str = "#!/sbin/openrc-run\ndescription=\"Resolve Alpine network interface names by MAC\"\n\ndepend() {\n    need localmount\n    after bootmisc hwdrivers modules dev-settle\n    before dhcpcd\n}\n\nstart() {\n    /usr/local/bin/rustaller-worker firstboot-fix\n}\n\nstart_post() {\n    /usr/local/bin/rustaller-worker cleanup-openrc\n}\n";
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@ mod support;
 use rustaller::command::{CommandOutput, MockRunner};
 use rustaller::worker::firstboot::{
     apply_network_fixes_from_links, cleanup_firstboot, eth_names_by_mac, install_firstboot_service,
-    lookup_ethx_by_mac, render_firstboot_service, rewrite_ifupdown, run_firstboot,
+    lookup_ethx_by_mac, render_firstboot_service, run_firstboot,
 };
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -15,8 +15,8 @@ const IP_LINKS: &str = "2: ens3: <UP> link/ether 00:11:22:33:44:55\n3: enp5s0: <
 fn planned_mac_must_reappear_and_settle_even_when_other_links_flap() {
     let scratch = Scratch::new("firstboot-stabilize");
     scratch.write(
-        "etc/network/interfaces",
-        "# mac 00:11:22:33:44:55\nauto eth0\n",
+        "etc/dhcpcd.conf",
+        "# mac 00:11:22:33:44:55\ninterface eth0\n",
     );
     fs::create_dir_all(scratch.0.join("run")).unwrap();
     let samples = [
@@ -32,8 +32,8 @@ fn planned_mac_must_reappear_and_settle_even_when_other_links_flap() {
     run_firstboot(&mut runner, &scratch.0).unwrap();
     assert_eq!(runner.calls().len(), samples.len());
     assert_eq!(
-        scratch.read("etc/network/interfaces"),
-        "# mac 00:11:22:33:44:55\nauto ens3\n"
+        scratch.read("etc/dhcpcd.conf"),
+        "# mac 00:11:22:33:44:55\ninterface ens3\n"
     );
     assert!(
         scratch
@@ -84,37 +84,21 @@ fn mac_lookup_uses_native_rust_parsing_and_checks_ip_failures_and_ambiguity() {
 }
 
 #[test]
-fn ifupdown_rewrite_matches_existing_firstboot_fixture_byte_for_byte() {
-    let input = "auto lo\niface lo inet loopback\n# mac 00:11:22:33:44:55\nauto eth0\niface eth0 inet static\n    address 192.0.2.1/32\niface eth0 inet6 static\n    address 2001:db8::1/128\n    post-up ip route add default via 2001:db8::ff dev eth0\n# mac 00:11:22:33:44:66\nallow-hotplug eth1\niface eth1 inet dhcp\n";
-    let expected = "auto lo\niface lo inet loopback\n# mac 00:11:22:33:44:55\nauto ens3\niface ens3 inet static\n    address 192.0.2.1/32\niface ens3 inet6 static\n    address 2001:db8::1/128\n    post-up ip route add default via 2001:db8::ff dev ens3\n# mac 00:11:22:33:44:66\nallow-hotplug enp5s0\niface enp5s0 inet dhcp\n";
-
-    let output = rewrite_ifupdown(input, |mac| {
-        if mac.ends_with("55") {
-            Some("ens3".into())
-        } else if mac.ends_with("66") {
-            Some("enp5s0".into())
-        } else {
-            None
-        }
-    });
-    assert_eq!(output, expected.as_bytes());
-}
-
-#[test]
-fn alpine_filesystem_rewrite_uses_mac_identity_and_is_idempotent() {
-    let scratch = Scratch::new("firstboot");
-    let interfaces = scratch.0.join("etc/network/interfaces");
-    fs::create_dir_all(interfaces.parent().unwrap()).unwrap();
-    fs::write(&interfaces, "# mac 00:11:22:33:44:55\nauto eth0\n").unwrap();
+fn dhcpcd_rewrite_matches_existing_firstboot_fixture_byte_for_byte() {
+    let input = "# mac 00:11:22:33:44:55\ninterface eth0\nstatic ip_address=192.0.2.1/32\n# mac 00:11:22:33:44:66\ninterface eth1\n";
+    let expected = "# mac 00:11:22:33:44:55\ninterface ens3\nstatic ip_address=192.0.2.1/32\n# mac 00:11:22:33:44:66\ninterface enp5s0\n";
+    let scratch = Scratch::new("dhcpcd-rewrite");
+    fs::create_dir_all(scratch.0.join("etc")).unwrap();
+    fs::write(scratch.0.join("etc/dhcpcd.conf"), input).unwrap();
     apply_network_fixes_from_links(&scratch.0, IP_LINKS).unwrap();
     assert_eq!(
-        fs::read(&interfaces).unwrap(),
-        b"# mac 00:11:22:33:44:55\nauto ens3\n"
+        fs::read(scratch.0.join("etc/dhcpcd.conf")).unwrap(),
+        expected.as_bytes()
     );
     apply_network_fixes_from_links(&scratch.0, IP_LINKS).unwrap();
     assert_eq!(
-        fs::read(&interfaces).unwrap(),
-        b"# mac 00:11:22:33:44:55\nauto ens3\n"
+        fs::read(scratch.0.join("etc/dhcpcd.conf")).unwrap(),
+        expected.as_bytes()
     );
 }
 
@@ -129,7 +113,7 @@ fn openrc_service_installs_matching_worker_and_only_native_integration_glue() {
     let service = fs::read_to_string(&path).unwrap();
     assert_eq!(service, render_firstboot_service());
     assert!(service.starts_with("#!/sbin/openrc-run\n"));
-    assert!(service.contains("before net networking dhcpcd"));
+    assert!(service.contains("before dhcpcd"));
     assert!(service.contains("/usr/local/bin/rustaller-worker firstboot-fix"));
     assert!(service.contains("/usr/local/bin/rustaller-worker cleanup-openrc"));
     assert_eq!(
@@ -188,19 +172,15 @@ fn firstboot_rejects_symlinks_hardlinks_and_missing_macs_without_publication() {
     use std::os::unix::fs::symlink;
     for scenario in ["symlink", "hardlink", "missing", "absent"] {
         let scratch = Scratch::new(scenario);
-        fs::create_dir_all(scratch.0.join("etc/network")).unwrap();
+        fs::create_dir_all(scratch.0.join("etc")).unwrap();
         let outside = scratch.0.join("outside");
         fs::write(&outside, "unchanged\n").unwrap();
-        let interfaces = scratch.0.join("etc/network/interfaces");
+        let interfaces = scratch.0.join("etc/dhcpcd.conf");
         match scenario {
             "symlink" => symlink(&outside, &interfaces).unwrap(),
             "hardlink" => fs::hard_link(&outside, &interfaces).unwrap(),
             "absent" => {}
-            _ => fs::write(
-                &interfaces,
-                "# mac 52:54:00:99:99:99\nauto eth0\niface eth0 inet dhcp\n",
-            )
-            .unwrap(),
+            _ => fs::write(&interfaces, "# mac 52:54:00:99:99:99\ninterface eth0\n").unwrap(),
         }
         assert!(
             apply_network_fixes_from_links(&scratch.0, IP_LINKS).is_err(),

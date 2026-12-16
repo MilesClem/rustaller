@@ -39,10 +39,10 @@ flowchart TD
 
 `host` observes the original machine and prepares the handoff; it does not
 partition its disks directly. Source PID 1 must be systemd or openrc-init.
-The host selects a verified Ethernet owner per link or uses an explicit
-MAC-bound plan. NetworkManager, networkd, ifupdown and dhcpcd adapters keep
-manager evidence separate from observed addresses and routes. The resulting
-manifest supplies Live and native target configuration. Kexec is required.
+The host selects a verified dhcpcd lease on a wired Ethernet link or uses an
+explicit MAC-bound plan. Other network managers and wireless links are not
+inherited. Manager evidence remains separate from observed addresses and routes.
+The resulting manifest supplies Live and native target configuration. Kexec is required.
 `worker` admits only the private Alpine Live environment and binds the selected
 disk to its stable recorded identity before destructive actions. The target is
 mounted separately, normally at `/os`. The host lifecycle record locks staged
@@ -145,10 +145,12 @@ installation failure retains Live and prevents the final reboot.
 
 ## First boot and limitations
 
-Alpine's generated ifupdown configuration uses interface names. A bounded
-Rust worker resolves the required MAC addresses and repairs names before
-networking starts. Failed repair keeps its inputs for retry.
-Systemd target files match MAC addresses directly and need no filename repair.
+Every target uses dhcpcd as its only IP configuration owner. Non-Alpine targets
+bind interface names to MAC addresses with udev rules. Alpine's generated
+dhcpcd configuration uses interface names; a bounded Rust worker resolves the
+required MAC addresses and repairs names before networking starts. Failed repair
+keeps its inputs for retry. Static DNS is published directly; automatic DNS stays
+under dhcpcd ownership. No resolved stub or alternate address manager is installed.
 Arch finishes the mandatory CachyOS server transaction during installation.
 An explicit maintenance start upgrades the target and refreshes its initramfs
 and boot files. Failure retains the pending marker for a deliberate retry.

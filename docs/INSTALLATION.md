@@ -25,9 +25,9 @@ binary do not establish that a VPS can reinstall successfully.
 
 | Target | Installation | Required kernel |
 | --- | --- | --- |
-| Alpine latest stable | APK, OpenRC, ifupdown-ng/dhcpcd | `linux-virt` |
-| Debian latest stable | debootstrap minbase, APT, systemd/networkd/resolved | `linux-image-cloud-amd64` |
-| Arch rolling | pacstrap/pacman, systemd/networkd/resolved, authenticated CachyOS packages | `linux-cachyos-server` |
+| Alpine latest stable | APK, OpenRC, dhcpcd | `linux-virt` |
+| Debian latest stable | debootstrap minbase, APT, systemd init, dhcpcd | `linux-image-cloud-amd64` |
+| Arch rolling | pacstrap/pacman, systemd init, dhcpcd, authenticated CachyOS packages | `linux-cachyos-server` |
 | Gentoo rolling | amd64-nomultilib OpenRC stage3, Portage, dracut | `sys-kernel/gentoo-kernel-bin` |
 
 All targets install from Alpine Live and use rustaller-boot. XFS is the default
@@ -78,7 +78,7 @@ Only the official glibc `stage3-amd64-nomultilib-openrc` is accepted. The instal
 checks the latest-stage3 metadata, release signatures and SHA-512 payload digest,
 and requires the exact architecture, ABI, init, timestamped archive name and size.
 The matching no-multilib OpenRC Portage profile and `ABI_X86=64` are validated.
-Gentoo uses netifrc, dhcpcd/openresolv, native OpenRC runlevels, installkernel and
+Gentoo uses dhcpcd, native OpenRC runlevels, installkernel and
 dracut. The binary distribution kernel uses the generic amd64 baseline.
 
 New plans use schema 12 and a matching embedded worker. If a stored plan comes

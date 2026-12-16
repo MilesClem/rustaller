@@ -41,10 +41,11 @@ Arch requires authenticated CachyOS packages and a repository supported by the
 guest CPU. Gentoo uses the authenticated `amd64-nomultilib-openrc` stage3.
 The testing guide distinguishes current acceptance from historical results.
 
-Source networking supports verified Ethernet configurations from networkd,
-NetworkManager, ifupdown and dhcpcd. An explicit MAC-bound address policy is
-available in the CLI and TUI. Wi-Fi handoff requires a supported reassociation
-path. [Network configuration and limits](docs/CONFIGURATION.md)
+Automatic source inheritance supports only a running dhcpcd daemon with a
+matching DHCPv4 lease on wired Ethernet. Other managers, automatic static
+profile discovery and Wi-Fi are unsupported; use an explicit MAC-bound policy.
+Every target uses dhcpcd for addresses, routes and DNS.
+[Network configuration and limits](docs/CONFIGURATION.md)
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Installation and requirements](docs/INSTALLATION.md)

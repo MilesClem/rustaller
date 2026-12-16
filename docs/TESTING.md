@@ -66,11 +66,9 @@ cargo xtask vm-acceptance install \
 On memory-constrained hosts, use `--memory-mib 1536` (default 3072).
 Use `--accel kvm` only after verifying nested KVM; the default remains TCG and
 there is no silent fallback. Both settings are recorded in `hardware.txt`.
-The source seed uses the fixed private SLIRP address 10.0.2.15/24 and networkd;
-cloud-init reapplies its profile before preflight. Target plans explicitly select
-SLIRP DNS `10.0.2.3`, since static addressing supplies no DHCP DNS lease. This
-avoids DHCP-added host routes unsupported by the installer's strict source
-routing contract.
+The source seed uses dhcpcd and the private SLIRP DHCP lease (normally
+10.0.2.15/24); cloud-init starts the daemon before preflight. Target plans explicitly
+select SLIRP DNS `10.0.2.3`, so automatic and explicit DNS paths are both tested.
 `source-state.log` records initial disk/network state. Recovery SSH periodically
 captures `live-install.log` and stops the case early on a reported worker failure.
 
@@ -137,9 +135,8 @@ guest path with IPv6 forced and proxies disabled. A local PASS records external
 IPv6 as unverified. The case covers static IPv6, including a default route.
 It does not establish SLAAC, DHCPv6 or IPv6 resolver transport.
 
-`--source-network-manager networkmanager` installs NetworkManager on the
-disposable Debian source and applies a static Ethernet profile before the
-installer captures the network policy.
+The disposable Debian source always uses dhcpcd for automatic policy capture.
+No alternate source network manager is selected by the acceptance harness.
 
 The `smoke --iso` input is the official Alpine Live test image. Its stock boot
 files and source-image bootloader are harness inputs. Target installations use
