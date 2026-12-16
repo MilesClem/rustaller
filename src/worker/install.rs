@@ -456,7 +456,7 @@ fn install_mounted<R: CommandRunner>(
 }
 
 /// Factored pure checks are used by mocks; production still establishes all
-/// observations itself and does not accept a CLI bypass for these guards.
+/// observations itself and does not accept a bypass for these guards.
 pub fn validate_live_root(filesystem: &str) -> Result<(), LiveInstallError> {
     if matches!(filesystem, "tmpfs" | "rootfs" | "ramfs") {
         Ok(())

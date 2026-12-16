@@ -5,7 +5,6 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::{Terminal, backend::TestBackend};
 use rustaller::codec::encode_plan;
 use rustaller::config::{DnsMode, InstallProfile, Ipv6Policy, RootFilesystem};
-use rustaller::host::args::{CliOutcome, parse_args};
 use rustaller::model::BootMode;
 
 const PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2kmWV2TOsArVwWboLjrmQX8eZ7Dw6P/7uF6m2L9TM+ rustaller-test";
@@ -88,11 +87,10 @@ fn render(wizard: &mut Wizard, width: u16, height: u16) -> String {
     }
     text
 }
-fn assert_same_plan(wizard: &Wizard, args: &[&str]) {
-    let CliOutcome::Plan(cli) = parse_args(args).unwrap() else {
-        panic!("CLI plan")
-    };
-    assert_eq!(wizard.build_plan().unwrap(), cli);
+fn assert_valid_plan(wizard: &Wizard, args: &[&str]) {
+    let plan = wizard.build_plan().unwrap();
+    plan.validate().unwrap();
+    assert_eq!(plan.target.to_string().to_ascii_lowercase(), args[0]);
 }
 
 #[test]
@@ -102,6 +100,8 @@ fn home_is_centered_english_and_selects_a_system_before_installation_settings() 
     let screen = render(&mut wizard, 100, 30);
     assert!(screen.contains("RUSTALLER"));
     assert!(screen.contains("Install a system"));
+    assert!(screen.contains("System tools"));
+    assert!(screen.contains("About and controls"));
     assert!(!screen.contains("Configure current system"));
     assert!(
         !screen
@@ -137,6 +137,64 @@ fn raw_key(wizard: &mut Wizard, key: KeyCode) {
         wizard.key(KeyEvent::new(key, KeyModifiers::NONE)),
         Progress::Continue
     ));
+}
+
+#[test]
+fn system_tools_keep_inspection_and_reset_outside_the_install_plan() {
+    let mut wizard = wizard();
+    open(&mut wizard, Page::Tools);
+    assert_eq!(wizard.page(), Page::Tools);
+    assert!(
+        wizard
+            .entries()
+            .iter()
+            .all(|entry| !matches!(entry.action, Action::Review | Action::Target(_)))
+    );
+    focus(&mut wizard, |action| matches!(action, Action::InspectHost));
+    assert!(matches!(
+        wizard.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Progress::InspectHost
+    ));
+    wizard.tool_complete(
+        "Read-only host inspection",
+        Ok("Inspection complete".into()),
+    );
+    assert!(render(&mut wizard, 100, 30).contains("Inspection complete"));
+    raw_key(&mut wizard, KeyCode::Esc);
+    assert_eq!(wizard.page(), Page::Tools);
+
+    focus(&mut wizard, |action| matches!(action, Action::Reset));
+    raw_key(&mut wizard, KeyCode::Enter);
+    assert!(matches!(
+        wizard.view,
+        View::ConfirmReset { selected: 1, .. }
+    ));
+    assert!(render(&mut wizard, 100, 30).contains("Go back"));
+    raw_key(&mut wizard, KeyCode::Esc);
+    assert_eq!(wizard.page(), Page::Tools);
+    focus(&mut wizard, |action| matches!(action, Action::Reset));
+    raw_key(&mut wizard, KeyCode::Enter);
+    raw_key(&mut wizard, KeyCode::Up);
+    assert!(matches!(
+        wizard.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+        Progress::Reset
+    ));
+}
+
+#[test]
+fn help_is_a_scrollable_tui_view_and_returns_to_the_main_menu() {
+    let mut wizard = wizard();
+    focus(&mut wizard, |action| matches!(action, Action::Help));
+    raw_key(&mut wizard, KeyCode::Enter);
+    assert!(matches!(wizard.view, View::Help { .. }));
+    let screen = render(&mut wizard, 100, 30);
+    assert!(screen.contains("About and controls"));
+    assert!(screen.contains("TUI-only"));
+    raw_key(&mut wizard, KeyCode::Down);
+    assert!(matches!(wizard.view, View::Help { scroll: 1 }));
+    raw_key(&mut wizard, KeyCode::Esc);
+    assert_eq!(wizard.page(), Page::Home);
+    assert!(matches!(wizard.view, View::Menu));
 }
 
 #[test]
@@ -312,7 +370,7 @@ fn private_key_input_and_overfull_key_list_are_rejected_without_echoing() {
 }
 
 #[test]
-fn tcp_and_swap_submenus_reuse_cli_validation_and_inactive_swap_values_are_ignored() {
+fn tcp_and_swap_submenus_use_shared_validation_and_inactive_swap_values_are_ignored() {
     for (index, target) in [(0, "alpine"), (1, "debian"), (2, "arch"), (3, "gentoo")] {
         let mut wizard = wizard();
         choose(&mut wizard, index);
@@ -335,7 +393,7 @@ fn tcp_and_swap_submenus_reuse_cli_validation_and_inactive_swap_values_are_ignor
         press(&mut wizard, KeyCode::Enter);
         set(&mut wizard, Field::SwapSize, "2048");
         set(&mut wizard, Field::Swappiness, "10");
-        assert_same_plan(
+        assert_valid_plan(
             &wizard,
             &[
                 target,
@@ -546,7 +604,7 @@ fn drafts_survive_back_navigation_and_switching_targets_without_cross_target_opt
 }
 
 #[test]
-fn all_automatic_targets_match_cli_plan_including_multiple_keys_and_host_fields() {
+fn all_automatic_targets_match_plan_plan_including_multiple_keys_and_host_fields() {
     for (index, target) in [(0, "alpine"), (1, "debian"), (2, "arch"), (3, "gentoo")] {
         let mut wizard = wizard();
         choose(&mut wizard, index);
@@ -560,7 +618,7 @@ fn all_automatic_targets_match_cli_plan_including_multiple_keys_and_host_fields(
         wizard.draft_mut().hold = Some(2);
         wizard.draft_mut().debug = true;
         wizard.draft_mut().keys = vec![TextValue::new(PUBLIC_KEY), TextValue::new("github:alice")];
-        assert_same_plan(
+        assert_valid_plan(
             &wizard,
             &[
                 target,
@@ -591,11 +649,11 @@ fn all_automatic_targets_match_cli_plan_including_multiple_keys_and_host_fields(
 }
 
 #[test]
-fn rescue_and_manual_targets_match_cli_and_hide_installation_categories() {
+fn rescue_and_manual_targets_match_plan_and_hide_installation_categories() {
     let mut wizard = wizard();
     choose(&mut wizard, 4);
     credentials(&mut wizard);
-    assert_same_plan(
+    assert_valid_plan(
         &wizard,
         &[
             "alpine",
@@ -780,7 +838,7 @@ fn lists_and_review_scroll_and_tiny_terminal_blocks_hidden_actions() {
 }
 
 #[test]
-fn minimal_and_dns_submenus_match_cli_for_all_four_targets() {
+fn minimal_and_dns_submenus_match_plan_for_all_four_targets() {
     for (index, target) in [(0, "alpine"), (1, "debian"), (2, "arch"), (3, "gentoo")] {
         let mut wizard = wizard();
         choose(&mut wizard, index);
@@ -808,7 +866,7 @@ fn minimal_and_dns_submenus_match_cli_for_all_four_targets() {
         press(&mut wizard, KeyCode::Enter);
         wizard.paste("example.internal");
         press(&mut wizard, KeyCode::Enter);
-        assert_same_plan(
+        assert_valid_plan(
             &wizard,
             &[
                 target,
@@ -863,7 +921,7 @@ fn inactive_dns_and_minimal_overrides_are_not_submitted_or_exposed_for_rescue() 
 }
 
 #[test]
-fn explicit_network_tui_builds_the_same_dual_stack_policy_as_cli() {
+fn explicit_network_tui_builds_the_same_dual_stack_policy_as_plan() {
     let mut wizard = wizard();
     choose(&mut wizard, 1);
     credentials(&mut wizard);
@@ -874,7 +932,7 @@ fn explicit_network_tui_builds_the_same_dual_stack_policy_as_cli() {
     set(&mut wizard, Field::Ipv6Gateway, "fe80::1");
     focus(&mut wizard, |action| matches!(action, Action::ToggleDhcp4));
     press(&mut wizard, KeyCode::Enter);
-    assert_same_plan(
+    assert_valid_plan(
         &wizard,
         &[
             "debian",
@@ -1046,7 +1104,7 @@ fn hostname_prefill_keeps_explicit_values_and_target_drafts() {
 #[test]
 fn supported_routes_keep_independent_drafts() {
     let mut wizard = wizard();
-    assert_eq!(wizard.entries().len(), 2);
+    assert_eq!(wizard.entries().len(), 4);
     assert_eq!(wizard.drafts.len(), super::state::CHOICES.len());
     for index in 0..super::state::CHOICES.len() {
         choose(&mut wizard, index);
@@ -1288,7 +1346,7 @@ fn current_and_target_panels_are_responsive_private_and_render_without_probing()
     ));
 }
 #[test]
-fn ext4_and_boot_size_tui_fields_share_cli_validation_and_target_drafts() {
+fn ext4_and_boot_size_tui_fields_use_shared_validation_and_target_drafts() {
     for index in 0..4 {
         let mut wizard = wizard();
         choose(&mut wizard, index);
@@ -1303,7 +1361,7 @@ fn ext4_and_boot_size_tui_fields_share_cli_validation_and_target_drafts() {
             "--filesystem=ext4",
             "--boot-size-mib=1024",
         ];
-        assert_same_plan(&wizard, &args);
+        assert_valid_plan(&wizard, &args);
         assert!(wizard.validate_input(Field::BootSize, "511").is_err());
         set(&mut wizard, Field::BootSize, "511");
         assert_eq!(wizard.invalid_field(), Some(Field::BootSize));

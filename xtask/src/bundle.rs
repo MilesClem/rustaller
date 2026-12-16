@@ -14,7 +14,7 @@ pub struct BundleArtifacts {
     pub boot_digests: Vec<(String, String)>,
 }
 
-pub fn build(root: &Path, target: &str, tui: bool) -> Result<BundleArtifacts, String> {
+pub fn build(root: &Path, target: &str) -> Result<BundleArtifacts, String> {
     if target != TARGET {
         return Err(format!("only the release target {TARGET} is supported"));
     }
@@ -58,7 +58,7 @@ pub fn build(root: &Path, target: &str, tui: bool) -> Result<BundleArtifacts, St
         target,
         "rustaller-boot-update",
         None,
-        false,
+        None,
         None,
     )?;
     let helper = fs::read(artifact_path(&target_dir, target, "rustaller-boot-update"))
@@ -74,7 +74,7 @@ pub fn build(root: &Path, target: &str, tui: bool) -> Result<BundleArtifacts, St
         target,
         "rustaller-worker",
         None,
-        false,
+        None,
         Some(&payloads),
     )?;
     let worker_path = artifact_path(&target_dir, target, "rustaller-worker");
@@ -110,7 +110,7 @@ pub fn build(root: &Path, target: &str, tui: bool) -> Result<BundleArtifacts, St
         target,
         "rustaller",
         Some(&worker_path),
-        tui,
+        Some("tui"),
         None,
     )?;
     let host_path = artifact_path(&target_dir, target, "rustaller");
@@ -129,7 +129,7 @@ pub fn build(root: &Path, target: &str, tui: bool) -> Result<BundleArtifacts, St
         host: host_path,
         worker: worker_path,
         boot_digests,
-        tui,
+        tui: true,
     })
 }
 
@@ -159,7 +159,7 @@ fn run_cargo_build(
     target: &str,
     binary: &str,
     worker: Option<&Path>,
-    tui: bool,
+    features: Option<&str>,
     payloads: Option<&Path>,
 ) -> Result<(), String> {
     let mut command = Command::new(cargo);
@@ -181,8 +181,8 @@ fn run_cargo_build(
     if let Some(dir) = payloads {
         command.env("RUSTALLER_BOOT_ARTIFACT_DIR", dir);
     }
-    if tui {
-        command.args(["--features", "tui"]);
+    if let Some(features) = features {
+        command.args(["--features", features]);
     }
     if let Some(worker) = worker {
         command

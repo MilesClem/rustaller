@@ -67,36 +67,6 @@ impl Field {
     pub fn secret(self) -> bool {
         self == Self::Frpc
     }
-    pub fn option(self) -> &'static str {
-        match self {
-            Self::Username => "--username",
-            Self::SshPort => "--ssh-port",
-            Self::RootSize => "--root-size-mib",
-            Self::BootSize => "--boot-size-mib",
-            Self::Hostname => "--hostname",
-            Self::Timezone => "--timezone",
-            Self::Disk => "--target-disk",
-            Self::Frpc => "--frpc-config",
-            Self::NetworkMac => "--network-mac",
-            Self::Ipv4Address => "--ipv4-address",
-            Self::Ipv4Gateway => "--ipv4-gateway",
-            Self::Ipv6Address => "--ipv6-address",
-            Self::Ipv6Gateway => "--ipv6-gateway",
-            Self::DnsServers => "--dns",
-            Self::DnsSearch => "--dns-search",
-            Self::Mtu => "--mtu",
-            Self::TcpBuffer => "--tcp-buffer-mib",
-            Self::Somaxconn => "--somaxconn",
-            Self::SynBacklog => "--syn-backlog",
-            Self::NetdevBacklog => "--netdev-backlog",
-            Self::MtuProbing => "--tcp-mtu-probing",
-            Self::Fastopen => "--tcp-fastopen",
-            Self::Syncookies => "--tcp-syncookies",
-            Self::SwapSize => "--swapfile-mib",
-            Self::Swappiness => "--swappiness",
-            Self::KeyPath | Self::KeyRounds | Self::KeyComment | Self::KeyBits => "",
-        }
-    }
     pub fn hint(self) -> &'static str {
         match self {
             Self::Username => "1-32 ASCII letters, digits, _ or -; begin with a letter or _.",

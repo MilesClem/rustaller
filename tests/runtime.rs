@@ -306,31 +306,25 @@ mod command {
     }
 }
 
-mod cli {
+mod tui_entry {
     use std::process::Command;
 
     #[test]
-    fn help_is_available_without_host_preflight_or_network_access() {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustaller"))
+    fn package_rejects_arguments_and_noninteractive_invocation() {
+        let help = Command::new(env!("CARGO_BIN_EXE_rustaller"))
             .arg("--help")
             .output()
-            .expect("run rustaller help");
-        assert!(output.status.success());
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.contains("Usage: rustaller [OPTIONS] TARGET"));
-        assert!(stdout.contains("Linux x86_64 hosts only"));
-    }
-
-    #[test]
-    fn noninteractive_empty_invocation_fails_closed_with_usage() {
-        let output = Command::new(env!("CARGO_BIN_EXE_rustaller"))
+            .expect("run TUI-only package with arguments");
+        assert_eq!(help.status.code(), Some(2));
+        assert!(String::from_utf8(help.stderr).unwrap().contains("TUI-only"));
+        let empty = Command::new(env!("CARGO_BIN_EXE_rustaller"))
             .output()
-            .expect("run rustaller without a target");
-        assert_eq!(output.status.code(), Some(2));
+            .expect("run TUI-only package without a terminal");
+        assert_eq!(empty.status.code(), Some(2));
         assert!(
-            String::from_utf8(output.stdout)
+            String::from_utf8(empty.stderr)
                 .unwrap()
-                .contains("Usage: rustaller")
+                .contains("interactive terminal")
         );
     }
 }
@@ -342,6 +336,25 @@ mod worker_args {
     fn worker_accepts_only_known_actions_and_validates_initrd_arguments() {
         assert_eq!(parse_worker_args(std::iter::empty::<&str>()).unwrap(), None);
         assert_eq!(parse_worker_args(["--help"]).unwrap(), None);
+        assert_eq!(
+            parse_worker_args(["host-reset"]).unwrap(),
+            Some(WorkerAction::HostReset)
+        );
+        assert_eq!(
+            parse_worker_args(["host-inspect", "/run/private.plan"]).unwrap(),
+            Some(WorkerAction::HostInspect {
+                plan: "/run/private.plan".into()
+            })
+        );
+        assert_eq!(
+            parse_worker_args(["host-install", "/run/private.plan", "ERASE /dev/vda ID"]).unwrap(),
+            Some(WorkerAction::HostInstall {
+                plan: "/run/private.plan".into(),
+                confirmation: "ERASE /dev/vda ID".into(),
+            })
+        );
+        assert!(parse_worker_args(["host-inspect", "../relative.plan"]).is_err());
+        assert!(parse_worker_args(["host-install", "/run/private.plan", "bad\ntoken"]).is_err());
         assert_eq!(
             parse_worker_args(["live-modules"]).unwrap(),
             Some(WorkerAction::LiveModules)
@@ -391,7 +404,7 @@ mod worker_args {
     }
 }
 
-mod worker_cli {
+mod worker_entry {
     use std::process::Command;
 
     #[test]

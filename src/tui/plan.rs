@@ -1,10 +1,9 @@
-use super::fields::{ADDRESS_FIELDS, Field, TCP_FIELDS};
+use super::fields::{Field, TCP_FIELDS};
 use super::state::{
     CHOICES, Draft, Page, Route, Wizard, boot_label, hold_label, optional_label,
     valid_public_key_source, valid_username, yes_no,
 };
 use rustaller::config::{DnsConfig, DnsMode, InstallProfile};
-use rustaller::host::args::{CliError, CliOutcome, parse_args};
 use rustaller::host::ssh_keygen::{self, KeyType, KeygenOptions};
 use rustaller::model::{InstallPlan, Target};
 use rustaller::postinstall::required_kernel;
@@ -34,14 +33,17 @@ impl Wizard {
                 | Field::Username
                 | Field::SshPort
         ) {
-            let mut args = vec![
-                CHOICES[self.choice].1.to_owned(),
-                format!("{}={}", field.option(), value.trim()),
-            ];
+            let mut plan = InstallPlan::new(self.route().target());
             if field == Field::Swappiness {
-                args.push("--swapfile-mib=2048".into());
+                plan.system.swap.size_mib = Some(2048);
             }
-            parse_args(args).map_err(safe_cli_error)?;
+            set_field(&mut plan, field, value.trim())?;
+            if field == Field::Username {
+                rustaller::model::valid_account_name(value.trim())
+                    .then_some(())
+                    .ok_or_else(|| "Invalid username".to_owned())?;
+            }
+            plan.validate().map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -71,92 +73,8 @@ impl Wizard {
         if self.is_automatic() && draft.hold == Some(1) {
             return Err("For rescue mode, choose Alpine Live from the system list".into());
         }
-
-        let mut args = vec![CHOICES[self.choice].1.to_owned()];
-        let mut add = |field: Field| {
-            let value = draft.get(field).trim();
-            if !value.is_empty() {
-                args.push(format!("{}={value}", field.option()));
-            }
-        };
         if !valid_username(draft.get(Field::Username).trim()) {
             return Err("Set a valid username".into());
-        }
-        for field in [Field::Username, Field::SshPort, Field::Frpc] {
-            add(field);
-        }
-        if self.is_automatic() {
-            for field in [Field::Hostname, Field::Timezone, Field::Disk] {
-                add(field);
-            }
-            for field in TCP_FIELDS {
-                add(*field);
-            }
-            add(Field::Mtu);
-            for field in ADDRESS_FIELDS {
-                add(*field);
-            }
-            add(Field::BootSize);
-            add(Field::RootSize);
-            if draft.swap_enabled {
-                if draft.get(Field::SwapSize).trim().is_empty() {
-                    return Err("An enabled swapfile requires a size in MiB".into());
-                }
-                add(Field::SwapSize);
-                add(Field::Swappiness);
-            }
-        }
-
-        if self.is_automatic() {
-            for (enabled, option) in [
-                (draft.explicit_dhcp4, "--dhcp4"),
-                (draft.explicit_dhcp6, "--dhcp6"),
-                (draft.explicit_ra, "--ipv6-ra"),
-            ] {
-                if enabled {
-                    args.push(option.into());
-                }
-            }
-            let dns = effective_dns(draft)?;
-            for server in &dns.servers {
-                args.push(format!("--dns={server}"));
-            }
-            for domain in &dns.search_domains {
-                args.push(format!("--dns-search={domain}"));
-            }
-            args.push(format!("--filesystem={}", draft.root_filesystem.as_str()));
-            args.push(format!("--profile={}", draft.profile.as_str()));
-            args.push(format!("--dns-mode={}", draft.dns_mode.as_str()));
-            args.push(format!("--tcp-congestion={}", draft.congestion.as_str()));
-            args.push(format!("--qdisc={}", draft.qdisc.as_str()));
-            args.push(format!("--ipv6={}", draft.ipv6.as_str()));
-            args.push(format!(
-                "--address-preference={}",
-                draft.address_preference.as_str()
-            ));
-            if draft.with_tools {
-                args.push("--with-tools".into());
-            }
-            if draft.profile == InstallProfile::Minimal {
-                if draft.keep_docs {
-                    args.push("--keep-docs".into());
-                }
-                if draft.keep_package_cache {
-                    args.push("--keep-package-cache".into());
-                }
-            }
-            if let Some(hold) = draft.hold {
-                args.push(format!("--hold={hold}"));
-            }
-        }
-        if self.route() == Route::Rescue {
-            args.push("--hold=1".into());
-        }
-        if let Some(boot) = draft.boot {
-            args.push(format!("--force-boot-mode={}", boot.as_str()));
-        }
-        if draft.debug {
-            args.push("--debug".into());
         }
         if draft.keys.len() > 128
             || draft
@@ -166,16 +84,71 @@ impl Wizard {
         {
             return Err("Review the SSH public key sources in Account and SSH".into());
         }
-        args.extend(
-            draft
-                .keys
-                .iter()
-                .map(|key| format!("--ssh-key={}", key.0.trim())),
-        );
-        let CliOutcome::Plan(plan) = parse_args(&args).map_err(safe_cli_error)? else {
-            return Err("Cannot create the install plan; check the fields".into());
-        };
-        Ok(plan)
+
+        let mut plan = InstallPlan::new(self.route().target());
+        plan.username = Some(draft.get(Field::Username).trim().to_owned());
+        plan.ssh_keys = draft
+            .keys
+            .iter()
+            .map(|key| key.0.trim().to_owned())
+            .collect();
+        plan.debug = draft.debug;
+        set_field(&mut plan, Field::SshPort, draft.get(Field::SshPort))?;
+        set_field(&mut plan, Field::Frpc, draft.get(Field::Frpc))?;
+        if let Some(boot) = draft.boot {
+            plan.force_boot_mode = Some(boot);
+        }
+        if self.is_automatic() {
+            for field in [Field::Hostname, Field::Timezone, Field::Disk] {
+                set_field(&mut plan, field, draft.get(field))?;
+            }
+            for field in TCP_FIELDS {
+                set_field(&mut plan, *field, draft.get(*field))?;
+            }
+            set_field(&mut plan, Field::Mtu, draft.get(Field::Mtu))?;
+            set_field(&mut plan, Field::BootSize, draft.get(Field::BootSize))?;
+            set_field(&mut plan, Field::RootSize, draft.get(Field::RootSize))?;
+            plan.system.root_filesystem = draft.root_filesystem;
+            plan.system.profile = draft.profile;
+            plan.system.with_tools = draft.with_tools;
+            plan.system.keep_docs = draft.profile == InstallProfile::Minimal && draft.keep_docs;
+            plan.system.keep_package_cache =
+                draft.profile == InstallProfile::Minimal && draft.keep_package_cache;
+            plan.system.network.congestion = draft.congestion;
+            plan.system.network.qdisc = draft.qdisc;
+            plan.system.network.ipv6 = draft.ipv6;
+            plan.system.network.address_preference = draft.address_preference;
+            plan.system.network.mtu = draft.get(Field::Mtu).trim().parse().ok();
+            if !draft.get(Field::NetworkMac).trim().is_empty() {
+                let network = rustaller::config::ExplicitNetwork {
+                    mac: draft.get(Field::NetworkMac).trim().to_ascii_lowercase(),
+                    ipv4_address: optional(draft.get(Field::Ipv4Address))?,
+                    ipv4_gateway: optional(draft.get(Field::Ipv4Gateway))?,
+                    ipv6_address: optional(draft.get(Field::Ipv6Address))?,
+                    ipv6_gateway: optional(draft.get(Field::Ipv6Gateway))?,
+                    dhcp4: draft.explicit_dhcp4,
+                    dhcp6: draft.explicit_dhcp6,
+                    accept_ra: draft.explicit_ra,
+                };
+                network.validate().map_err(str::to_owned)?;
+                plan.system.explicit_network = Some(network);
+            }
+            let dns = effective_dns(draft)?;
+            plan.system.dns = dns;
+            if draft.swap_enabled {
+                if draft.get(Field::SwapSize).trim().is_empty() {
+                    return Err("An enabled swapfile requires a size in MiB".into());
+                }
+                set_field(&mut plan, Field::SwapSize, draft.get(Field::SwapSize))?;
+                set_field(&mut plan, Field::Swappiness, draft.get(Field::Swappiness))?;
+            }
+            plan.hold = draft.hold;
+        }
+        if self.route() == Route::Rescue {
+            plan.hold = Some(1);
+        }
+        plan.validate().map_err(|error| error.to_string())?;
+        Ok(Box::new(plan))
     }
 
     pub fn authorization_plan(&self) -> Result<Box<InstallPlan>, String> {
@@ -395,12 +368,76 @@ fn effective_dns(draft: &Draft) -> Result<DnsConfig, String> {
     Ok(dns)
 }
 
-fn safe_cli_error(error: CliError) -> String {
-    match error {
-        CliError::InvalidPlan(error) => error.to_string(),
-        CliError::InvalidValue(option) | CliError::MissingValue(option) => {
-            format!("Invalid {option}; check this field")
-        }
-        _ => "Invalid configuration; check the selected system and supported fields".into(),
+fn optional(value: &str) -> Result<Option<String>, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(value.to_owned()))
     }
+}
+
+fn set_field(plan: &mut InstallPlan, field: Field, value: &str) -> Result<(), String> {
+    let invalid = || format!("Invalid {}", field.label());
+    let value = value.trim();
+    if value.is_empty() && !matches!(field, Field::Username | Field::SshPort) {
+        return Ok(());
+    }
+    match field {
+        Field::Username => plan.username = Some(value.to_owned()),
+        Field::SshPort => {
+            plan.ssh_port = Some(value.parse::<u16>().map_err(|_| invalid())?);
+            if plan.ssh_port == Some(0) {
+                return Err(invalid());
+            }
+        }
+        Field::BootSize => plan.system.boot_size_mib = Some(value.parse().map_err(|_| invalid())?),
+        Field::RootSize => plan.system.root_size_mib = Some(value.parse().map_err(|_| invalid())?),
+        Field::Hostname => plan.post_install.hostname = optional(value)?,
+        Field::Timezone => plan.post_install.timezone = optional(value)?,
+        Field::Disk => plan.target_disk = optional(value)?,
+        Field::Frpc => plan.frpc_config = optional(value)?,
+        Field::Mtu => plan.system.network.mtu = Some(value.parse().map_err(|_| invalid())?),
+        Field::TcpBuffer => {
+            plan.system.network.buffer_mib = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::Somaxconn => {
+            plan.system.network.somaxconn = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::SynBacklog => {
+            plan.system.network.syn_backlog = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::NetdevBacklog => {
+            plan.system.network.netdev_backlog = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::MtuProbing => {
+            plan.system.network.mtu_probing = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::Fastopen => {
+            plan.system.network.fastopen = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::Syncookies => {
+            plan.system.network.syncookies = Some(match value {
+                "0" => false,
+                "1" => true,
+                _ => return Err(invalid()),
+            });
+        }
+        Field::SwapSize => plan.system.swap.size_mib = Some(value.parse().map_err(|_| invalid())?),
+        Field::Swappiness => {
+            plan.system.swap.swappiness = Some(value.parse().map_err(|_| invalid())?)
+        }
+        Field::NetworkMac
+        | Field::Ipv4Address
+        | Field::Ipv4Gateway
+        | Field::Ipv6Address
+        | Field::Ipv6Gateway
+        | Field::DnsServers
+        | Field::DnsSearch
+        | Field::KeyPath
+        | Field::KeyRounds
+        | Field::KeyComment
+        | Field::KeyBits => {}
+    }
+    Ok(())
 }

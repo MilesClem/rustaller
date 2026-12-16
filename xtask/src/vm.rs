@@ -14,7 +14,8 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rustaller::model::Target;
+use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
+use rustaller::model::{InstallPlan, Target};
 use rustaller::postinstall::required_kernel;
 
 const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|admin|alternating (default alternating)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
@@ -644,6 +645,8 @@ fn install_matrix(
     check_base(tools, &base, output)?;
     let installer = options.path("--installer")?;
     regular(&installer)?;
+    let worker = installer.with_file_name("rustaller-worker");
+    regular(&worker)?;
     let key = options.path("--key")?;
     regular(&key)?;
     let public_path = options.path("--public-key")?;
@@ -739,6 +742,7 @@ fn install_matrix(
             tools,
             &base,
             &installer,
+            &worker,
             &probe,
             &key,
             &unauthorized.0,
@@ -797,6 +801,7 @@ fn install_case(
     tools: &Tools,
     base: &Path,
     installer: &Path,
+    worker: &Path,
     probe: &Path,
     key: &Path,
     unauthorized_key: &Path,
@@ -823,8 +828,8 @@ fn install_case(
     let init = target
         .init_system()
         .ok_or("acceptance target has no init policy")?;
-    let target = target.to_string().to_ascii_lowercase();
-    let target = target.as_str();
+    let target_label = target.to_string().to_ascii_lowercase();
+    let target_label = target_label.as_str();
     let seed = create_seed(tools, case, public, transport, relay)?;
     let disk = create_overlay(tools, base, case)?;
     let large_disk = disk_size_gib
@@ -864,7 +869,7 @@ fn install_case(
         mode,
         port,
         target_ssh,
-        target,
+        target_label,
         bus,
         ipv6 != Ipv6Acceptance::Off,
     )?;
@@ -932,47 +937,72 @@ fn install_case(
         &case.join("source-chmod.log"),
         Duration::from_secs(20),
     )?;
-    let mut arguments = vec![
-        "/var/tmp/rustaller-vm/rustaller".to_owned(),
-        target.to_owned(),
-        format!("--target-disk={}", bus.device()),
-        format!("--username={account}"),
-        format!("--ssh-port={target_guest_port}"),
-        "--ssh-key=/run/rustaller-vm/client.pub".into(),
-        format!("--hostname=rustaller-{target}"),
-        "--timezone=Etc/UTC".into(),
-        // The source uses static SLIRP addressing; there is no target DHCP
-        // lease from which systemd-resolved can learn its DNS server.
-        "--dns=10.0.2.3".into(),
-        format!("--filesystem={filesystem}"),
-    ];
+    let mut plan = InstallPlan::new(target);
+    plan.target_disk = Some(bus.device().to_owned());
+    plan.username = Some(account.to_owned());
+    plan.ssh_port = Some(target_guest_port);
+    plan.ssh_keys = vec!["/run/rustaller-vm/client.pub".into()];
+    plan.post_install.hostname = Some(format!("rustaller-{target_label}"));
+    plan.post_install.timezone = Some("Etc/UTC".into());
+    plan.system.dns.mode = DnsMode::Static;
+    plan.system.dns.servers = vec!["10.0.2.3".parse().unwrap()];
+    plan.system.root_filesystem = match filesystem {
+        "xfs" => RootFilesystem::Xfs,
+        "ext4" => RootFilesystem::Ext4,
+        _ => return Err("unsupported acceptance filesystem".into()),
+    };
     if ipv6 != Ipv6Acceptance::Off {
-        arguments.extend([
-            "--network-mac=52:54:00:12:34:56".into(),
-            "--ipv4-address=10.0.2.15/24".into(),
-            "--ipv4-gateway=10.0.2.2".into(),
-            format!("--ipv6-address={VM_IPV6_ADDRESS}"),
-            format!("--ipv6-gateway={VM_IPV6_GATEWAY}"),
-            "--ipv6=enable".into(),
-            // The optional IPv6 probe uses native curl and certificate validation.
-            "--with-tools".into(),
-        ]);
+        plan.system.explicit_network = Some(ExplicitNetwork {
+            mac: "52:54:00:12:34:56".into(),
+            ipv4_address: Some("10.0.2.15/24".into()),
+            ipv4_gateway: Some("10.0.2.2".into()),
+            ipv6_address: Some(VM_IPV6_ADDRESS.into()),
+            ipv6_gateway: Some(VM_IPV6_GATEWAY.into()),
+            dhcp4: false,
+            dhcp6: false,
+            accept_ra: false,
+        });
+        plan.system.network.ipv6 = Ipv6Policy::Enable;
+        plan.system.with_tools = true;
     }
-    if let Some(size) = root_size_mib {
-        arguments.push(format!("--root-size-mib={size}"));
-    }
-    if let Some(size) = boot_size_mib {
-        arguments.push(format!("--boot-size-mib={size}"));
-    }
-    arguments.extend(["--swapfile-mib=64".into(), "--swappiness=10".into()]);
+    plan.system.root_size_mib = root_size_mib;
+    plan.system.boot_size_mib = boot_size_mib;
+    plan.system.swap.size_mib = Some(64);
+    plan.system.swap.swappiness = Some(10);
+    plan.validate().map_err(|e| e.to_string())?;
+    let plan_path = case.join("install.plan");
+    write_private(
+        &plan_path,
+        &rustaller::codec::encode_plan(&plan).map_err(|e| e.to_string())?,
+    )?;
+    let worker_path = "/var/tmp/rustaller-vm/rustaller-worker";
+    source.copy(worker, worker_path, &case.join("copy-worker.log"))?;
+    source.checked(
+        &["chmod", "700", worker_path],
+        &case.join("source-worker-chmod.log"),
+        Duration::from_secs(20),
+    )?;
+    source.copy(
+        &plan_path,
+        "/run/rustaller-vm/install.plan",
+        &case.join("copy-plan.log"),
+    )?;
+    source.checked(
+        &["chmod", "600", "/run/rustaller-vm/install.plan"],
+        &case.join("source-plan-chmod.log"),
+        Duration::from_secs(20),
+    )?;
+    let inspect = [
+        worker_path,
+        "host-inspect",
+        "/run/rustaller-vm/install.plan",
+    ];
     source.checked(
         &["sh", "-c", "uname -a; lsblk -o NAME,TYPE,SIZE,SERIAL,FSTYPE,MOUNTPOINTS; ip -brief address; ip route; cat /etc/resolv.conf; dhcpcd -4 --dumplease eth0 || true; free -m"],
         &case.join("source-state.log"),
         Duration::from_secs(30),
     )?;
-    let mut inspect = arguments.clone();
-    inspect.push("--inspect".into());
-    let output = source.capture_owned(&inspect, Duration::from_secs(120))?;
+    let output = source.capture_owned(&owned(&inspect), Duration::from_secs(120))?;
     write_private(&case.join("inspect.log"), &output.stdout)?;
     if !output.success {
         for (name, args) in [
@@ -1001,15 +1031,27 @@ fn install_case(
             "inspection did not return one identity-bound target-disk confirmation token".into(),
         );
     }
-    verify_invalid_client_keys(&source, &arguments, token[0], case, deadline)?;
+    verify_invalid_client_keys(&source, worker_path, &plan, token[0], case, deadline)?;
     if reset_check {
-        verify_preparation_reset(&source, &arguments, token[0], bus.device(), case, deadline)?;
+        verify_preparation_reset(
+            &source,
+            worker_path,
+            &plan,
+            token[0],
+            bus.device(),
+            case,
+            deadline,
+        )?;
     }
     let reset_before = guest.resets.load(Ordering::Relaxed);
     let firmware_before = read_log(&case.join("firmware-debug.log")).len();
-    let mut install = arguments;
-    install.extend(["--confirm-erase".into(), token[0].into()]);
-    let mut command = source.command_owned(&install);
+    let install = [
+        worker_path,
+        "host-install",
+        "/run/rustaller-vm/install.plan",
+        token[0],
+    ];
+    let mut command = source.command_owned(&owned(&install));
     command
         .stdout(private_file(&case.join("install.stdout"))?)
         .stderr(private_file(&case.join("install.stderr"))?);
@@ -1175,7 +1217,7 @@ fn install_case(
     destination.checked_root(
         &[
             "/var/tmp/rustaller-vm/probe",
-            target,
+            target_label,
             mode.label(),
             filesystem,
             kernel,
@@ -1225,7 +1267,7 @@ fn install_case(
         destination.checked_root(
             &[
                 "/var/tmp/rustaller-vm/probe",
-                target,
+                target_label,
                 mode.label(),
                 filesystem,
                 kernel,
@@ -1296,9 +1338,35 @@ fn prepare_probe_transport(destination: &Ssh, case: &Path, label: &str) -> Resul
     )
 }
 
+fn owned(args: &[&str]) -> Vec<String> {
+    args.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn copy_variant_plan(
+    source: &Ssh,
+    case: &Path,
+    name: &str,
+    plan: &InstallPlan,
+) -> Result<String, String> {
+    let local = case.join(format!("{name}.plan"));
+    write_private(
+        &local,
+        &rustaller::codec::encode_plan(plan).map_err(|e| e.to_string())?,
+    )?;
+    let remote = format!("/run/rustaller-vm/{name}.plan");
+    source.copy(&local, &remote, &case.join(format!("{name}-plan-copy.log")))?;
+    source.checked(
+        &["chmod", "600", &remote],
+        &case.join(format!("{name}-plan-chmod.log")),
+        Duration::from_secs(20),
+    )?;
+    Ok(remote)
+}
+
 fn verify_preparation_reset(
     source: &Ssh,
-    arguments: &[String],
+    worker: &str,
+    plan: &InstallPlan,
     confirmation: &str,
     disk: &str,
     case: &Path,
@@ -1321,23 +1389,22 @@ fn verify_preparation_reset(
     {
         return Err("cannot record the original guest boot and partition identity".into());
     }
-    let reset = [arguments[0].as_str(), "reset"];
+    let reset = [worker, "host-reset"];
     source.checked(
         &reset,
         &case.join("reset-idle.log"),
         Duration::from_secs(12),
     )?;
-    let mut prepare = arguments.to_vec();
-    prepare.extend([
-        "--hold=0".into(),
-        "--confirm-erase".into(),
-        confirmation.into(),
-    ]);
-    let result =
-        source.capture_owned(&prepare, remaining(deadline)?.min(Duration::from_secs(900)))?;
+    let mut held = plan.clone();
+    held.hold = Some(0);
+    let held_plan = copy_variant_plan(source, case, "held", &held)?;
+    let result = source.capture_owned(
+        &owned(&[worker, "host-install", &held_plan, confirmation]),
+        remaining(deadline)?.min(Duration::from_secs(900)),
+    )?;
     write_private(&case.join("reset-prepare.log"), &result.stdout)?;
     if !result.success
-        || !String::from_utf8_lossy(&result.stdout).contains("Handoff paused by --hold 0")
+        || !String::from_utf8_lossy(&result.stdout).contains("Handoff paused after preparation")
     {
         return Err("hold preparation did not complete; see reset-prepare.log".into());
     }
@@ -1391,41 +1458,33 @@ fn verify_preparation_reset(
             "reset did not preserve the original guest boot, disk and clean staging state".into(),
         );
     }
-    write_private(&case.join("reset-accepted.txt"),
-        b"PASS: idle reset, --hold 0, cancellation and repeated reset. Root SSH, boot ID and partition-table ID unchanged, kexec unloaded and staging removed.\n")
+    write_private(&case.join("reset-accepted.txt"), b"PASS: idle reset, hold preparation, cancellation and repeated reset. Root SSH, boot ID and partition-table ID unchanged, kexec unloaded and staging removed.\n")
 }
 
 fn verify_invalid_client_keys(
     source: &Ssh,
-    arguments: &[String],
+    worker: &str,
+    plan: &InstallPlan,
     confirmation: &str,
     case: &Path,
     deadline: Instant,
 ) -> Result<(), String> {
-    let mut test = arguments
-        .iter()
-        .filter(|arg| !arg.starts_with("--ssh-key="))
-        .cloned()
-        .collect::<Vec<_>>();
-    // Even if a credential check regresses, keep these source-only tests
-    // on the preparation side of kexec.
-    test.extend([
-        "--hold=0".into(),
-        "--confirm-erase".into(),
-        confirmation.into(),
-    ]);
     for (name, key) in [
         ("missing", None),
         (
             "unreadable",
-            Some("--ssh-key=/run/rustaller-vm/nonexistent.pub"),
+            Some("/run/rustaller-vm/nonexistent.pub".to_owned()),
         ),
-        ("malformed", Some("--ssh-key=ssh-ed25519 not-a-public-key")),
+        ("malformed", Some("ssh-ed25519 not-a-public-key".to_owned())),
     ] {
-        let mut command = test.clone();
-        command.extend(key.map(str::to_owned));
-        let result =
-            source.capture_owned(&command, remaining(deadline)?.min(Duration::from_secs(60)))?;
+        let mut test = plan.clone();
+        test.hold = Some(0);
+        test.ssh_keys = key.into_iter().collect();
+        let path = copy_variant_plan(source, case, &format!("source-{name}-key"), &test)?;
+        let result = source.capture_owned(
+            &owned(&[worker, "host-install", &path, confirmation]),
+            remaining(deadline)?.min(Duration::from_secs(60)),
+        )?;
         write_private(&case.join(format!("source-{name}-key.log")), &result.stdout)?;
         let diagnostic = String::from_utf8_lossy(&result.stdout).to_ascii_lowercase();
         if result.success || !diagnostic.contains("key") {
