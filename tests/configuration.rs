@@ -233,7 +233,6 @@ mod system_config {
         value.validate().unwrap();
         let auto = DnsConfig::default();
         assert!(auto.resolv_conf().unwrap().is_none());
-        assert!(auto.networkd_settings().unwrap().is_none());
     }
 
     #[test]
@@ -259,9 +258,10 @@ mod system_config {
         assert_eq!(plan.system.dns, dns());
         let decoded = decode_plan(&encode_plan(&plan).unwrap()).unwrap();
         assert_eq!(decoded.system, plan.system);
-        assert_eq!(
-            debian::apt_package_list_for_plan(&plan, &[]).unwrap()[5],
-            "linux-image-cloud-amd64"
+        assert!(
+            debian::apt_package_list_for_plan(&plan, &[])
+                .unwrap()
+                .contains(&"linux-image-cloud-amd64".to_owned())
         );
         for schema in [
             1_u16,
@@ -370,7 +370,7 @@ mod system_config {
                 "initramfs-tools",
                 "openssh-server",
                 "systemd-sysv",
-                "systemd-resolved",
+                "dhcpcd",
                 "iproute2",
                 "ca-certificates",
                 "sudo",
@@ -507,12 +507,6 @@ mod system_config {
                 .unwrap()
                 .unwrap()
                 .contains("nameserver 1.1.1.1\n")
-        );
-        assert!(
-            !dns.networkd_settings()
-                .unwrap()
-                .unwrap()
-                .contains("::ffff:")
         );
     }
 }

@@ -37,9 +37,9 @@ TUI 对照展示检测到的当前系统与安装计划。安装默认采用 Min
 CPU 指令集选择仓库。Gentoo 使用经过认证的 `amd64-nomultilib-openrc` stage3。
 测试文档区分当前验收与历史结果。
 
-支持从已验证的 networkd、NetworkManager、ifupdown 和 dhcpcd 以太网配置继承策略。
-也可以按 MAC 地址在 CLI 或 TUI 设置静态地址、DHCP 和 IPv6 RA。
-Wi-Fi 重连当前需要另行支持。[网络配置与限制](docs/CONFIGURATION.md)
+仅支持从正在运行且租约匹配的 dhcpcd 有线以太网配置继承策略。其他网络管理器、
+静态自动发现及 Wi-Fi 不支持；请使用显式 MAC 绑定策略。
+所有目标系统统一使用 dhcpcd 管理地址、路由与 DNS。[网络配置与限制](docs/CONFIGURATION.md)
 
 - [架构](docs/ARCHITECTURE.md)
 - [安装、要求与使用方法](docs/INSTALLATION.md)
