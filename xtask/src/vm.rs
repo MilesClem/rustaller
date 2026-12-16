@@ -217,7 +217,6 @@ impl Options {
                     | "--kernel-update"
                     | "--ipv6-acceptance"
                     | "--reset-check"
-                    | "--source-network-manager"
                     | "--boot-size-mib"
                     | "--root-size-mib"
                     | "--keep-disks"
@@ -569,7 +568,7 @@ fn prepare_source(
     let relay = Relay::start()?;
     let case = output.join("source");
     private_directory(&case)?;
-    let seed = create_seed(tools, &case, &public, &transport, &relay, false)?;
+    let seed = create_seed(tools, &case, &public, &transport, &relay)?;
     let disk = create_overlay(tools, &base, &case)?;
     let port = free_port()?;
     let mut guest = start_disk_guest(
@@ -683,15 +682,6 @@ fn install_matrix(
         _ => return Err("keep-disks must be yes or no".into()),
     };
     let kernel_update = options.kernel_update()?;
-    let source_nm = match options
-        .values
-        .get("--source-network-manager")
-        .map(String::as_str)
-    {
-        None | Some("networkd") => false,
-        Some("networkmanager") => true,
-        _ => return Err("source-network-manager must be networkd or networkmanager".into()),
-    };
     let reset_check = match options.values.get("--reset-check").map(String::as_str) {
         None | Some("no") => false,
         Some("yes") => true,
@@ -759,7 +749,6 @@ fn install_matrix(
             target,
             account,
             kernel_update,
-            source_nm,
             reset_check,
             ipv6,
             local_ipv6.as_ref(),
@@ -818,7 +807,6 @@ fn install_case(
     target: Target,
     account: &'static str,
     kernel_update: bool,
-    source_nm: bool,
     reset_check: bool,
     ipv6: Ipv6Acceptance,
     local_ipv6: Option<&LocalIpv6Endpoint>,
@@ -837,7 +825,7 @@ fn install_case(
         .ok_or("acceptance target has no init policy")?;
     let target = target.to_string().to_ascii_lowercase();
     let target = target.as_str();
-    let seed = create_seed(tools, case, public, transport, relay, source_nm)?;
+    let seed = create_seed(tools, case, public, transport, relay)?;
     let disk = create_overlay(tools, base, case)?;
     let large_disk = disk_size_gib
         .map(|v| {
@@ -978,25 +966,10 @@ fn install_case(
     }
     arguments.extend(["--swapfile-mib=64".into(), "--swappiness=10".into()]);
     source.checked(
-        &["sh", "-c", "uname -a; lsblk -o NAME,TYPE,SIZE,SERIAL,FSTYPE,MOUNTPOINTS; ip -brief address; ip route; cat /etc/resolv.conf; networkctl status --no-pager; free -m"],
+        &["sh", "-c", "uname -a; lsblk -o NAME,TYPE,SIZE,SERIAL,FSTYPE,MOUNTPOINTS; ip -brief address; ip route; cat /etc/resolv.conf; dhcpcd -4 --dumplease eth0 || true; free -m"],
         &case.join("source-state.log"),
         Duration::from_secs(30),
     )?;
-    if source_nm {
-        source.checked(
-            &[
-                "nmcli",
-                "-t",
-                "-f",
-                "UUID,TYPE,DEVICE",
-                "connection",
-                "show",
-                "--active",
-            ],
-            &case.join("source-networkmanager.log"),
-            Duration::from_secs(15),
-        )?;
-    }
     let mut inspect = arguments.clone();
     inspect.push("--inspect".into());
     let output = source.capture_owned(&inspect, Duration::from_secs(120))?;
@@ -1645,7 +1618,6 @@ fn create_seed(
     public: &str,
     transport: &Transport,
     relay: &Relay,
-    networkmanager: bool,
 ) -> Result<PathBuf, String> {
     let seed = case.join("seed");
     private_directory(&seed)?;
@@ -1663,15 +1635,10 @@ fn create_seed(
     }
     cloud.push_str("  - path: /etc/apt/apt.conf.d/89-rustaller-ca\n    permissions: '0600'\n    content: |\n      Acquire::https::CaInfo \"/etc/rustaller-session-ca.pem\";\n");
     cloud.push_str("  - path: /etc/default/kexec\n    permissions: '0644'\n    content: |\n      LOAD_KEXEC=false\n      USE_GRUB_CONFIG=false\n");
-    // The prepared image boots with one explicit networkd owner on the next
-    // run. No live interface migration is required during source provisioning.
-    cloud.push_str("  - path: /etc/systemd/network/05-rustaller-source.network\n    permissions: '0644'\n    content: |\n      [Match]\n      MACAddress=52:54:00:12:34:56\n      [Network]\n      DHCP=no\n      IPv6AcceptRA=no\n      Address=10.0.2.15/24\n      Gateway=10.0.2.2\n      DNS=10.0.2.3\n");
-    if networkmanager {
-        cloud.push_str("  - path: /etc/NetworkManager/system-connections/rustaller-source.nmconnection\n    permissions: '0600'\n    content: |\n      [connection]\n      id=rustaller-source\n      uuid=78b9acff-61f4-4e31-ae93-37e341c68e5c\n      type=ethernet\n      [ethernet]\n      mac-address=52:54:00:12:34:56\n      [ipv4]\n      method=manual\n      address1=10.0.2.15/24,10.0.2.2\n      dns=10.0.2.3;\n      [ipv6]\n      method=disabled\n");
-        cloud.push_str("runcmd:\n  - [systemctl, mask, --now, networking.service]\n  - [systemctl, stop, systemd-networkd.service, systemd-networkd.socket]\n  - [systemctl, unmask, NetworkManager.service]\n  - [systemctl, enable, --now, NetworkManager.service]\n  - [nmcli, --wait, '30', connection, up, rustaller-source]\n");
-    } else {
-        cloud.push_str("runcmd:\n  - [systemctl, mask, networking.service, NetworkManager.service]\n  - [systemctl, enable, systemd-networkd.service]\n  - [sh, -c, 'if systemctl is-active --quiet systemd-networkd; then networkctl reload && networkctl reconfigure $(ls /sys/class/net | grep -vx lo) && /usr/lib/systemd/systemd-networkd-wait-online --timeout=60; fi']\n");
-    }
+    // The source uses dhcpcd so automatic handoff exercises the same
+    // address owner installed on every target.
+    cloud.push_str("  - path: /etc/dhcpcd.conf\n    permissions: '0644'\n    content: |\n      interface eth0\n      noipv6\n      nodhcp6\n      noipv6rs\n");
+    cloud.push_str("runcmd:\n  - [systemctl, disable, --now, systemd-networkd.service, NetworkManager.service]\n  - [systemctl, enable, dhcpcd@eth0.service]\n  - [dhcpcd, -4, -w, --timeout, '60', eth0]\n");
     if let Some(proxy) = relay.guest_url() {
         cloud.push_str(&format!(
             "apt:\n  http_proxy: {}\n  https_proxy: {}\n",
@@ -1679,10 +1646,8 @@ fn create_seed(
             yaml(&proxy)
         ));
     }
-    cloud.push_str("package_update: true\npackage_upgrade: false\npackages:\n  - curl\n  - ca-certificates\n  - gnupg\n  - cpio\n  - kexec-tools\n  - fdisk\n  - util-linux\n  - openssh-client\n  - gzip\n  - tar\n");
-    if networkmanager {
-        cloud.push_str("  - network-manager\n");
-    }
+    cloud.push_str("package_update: true\npackage_upgrade: false\npackages:\n  - dhcpcd5\n  - curl\n  - ca-certificates\n  - gnupg\n  - cpio\n  - kexec-tools\n  - fdisk\n  - util-linux\n  - openssh-client\n  - gzip\n  - tar\n");
+
     write_private(&seed.join("user-data"), cloud.as_bytes())?;
     let id = SystemTime::now()
         .duration_since(UNIX_EPOCH)

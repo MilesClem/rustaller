@@ -1021,7 +1021,7 @@ fn enable_services<R: CommandRunner>(
             ("hostname", "boot"),
             ("bootmisc", "boot"),
             ("syslog", "boot"),
-            ("networking", "boot"),
+            ("dhcpcd", "default"),
             ("sshd", "default"),
             ("local", "default"),
         ] {
@@ -1045,6 +1045,7 @@ fn enable_services<R: CommandRunner>(
             ("udev-trigger", "sysinit"),
             ("hostname", "boot"),
             ("hwclock", "boot"),
+            ("dhcpcd", "default"),
             ("modules", "boot"),
             ("sysctl", "boot"),
             ("sshd", "default"),
@@ -1057,46 +1058,19 @@ fn enable_services<R: CommandRunner>(
                 "gentoo-enable-openrc-services",
             )?;
         }
-        let net_lo = root.join("etc/init.d/net.lo");
-        validate_planned_file(&net_lo)?;
-        let net_meta = fs::symlink_metadata(&net_lo)?;
-        if !net_meta.is_file() || net_meta.permissions().mode() & 0o111 == 0 {
-            return Err(InstallError::Invalid(
-                "Gentoo netifrc init script is missing",
-            ));
-        }
+    } else {
         for nic in &manifest.network {
-            let service = format!("net.{}", nic.name);
-            let path = root.join("etc/init.d").join(&service);
-            crate::shared::configure::validate_planned_parent(&path)?;
-            if let Ok(metadata) = fs::symlink_metadata(&path) {
-                if !metadata.is_symlink() || fs::read_link(&path)? != Path::new("net.lo") {
-                    return Err(InstallError::Invalid(
-                        "unexpected existing Gentoo network service",
-                    ));
-                }
-            } else {
-                symlink("net.lo", &path)?;
-            }
             chroot_checked(
                 runner,
                 root,
-                ["rc-update", "add", &service, "default"],
-                "gentoo-enable-netifrc-interface",
+                [
+                    "systemctl",
+                    "enable",
+                    &format!("dhcpcd@{}.service", nic.name),
+                ],
+                "target-enable-dhcpcd",
             )?;
         }
-    } else {
-        chroot_checked(
-            runner,
-            root,
-            [
-                "systemctl",
-                "enable",
-                "systemd-networkd.service",
-                "systemd-resolved.service",
-            ],
-            "target-enable-networkd",
-        )?;
         chroot_checked(
             runner,
             root,
@@ -2515,7 +2489,8 @@ mod runtime_tests {
         ] {
             assert_eq!(
                 fs::metadata(root.0.join(path)).unwrap().mode() & 0o777,
-                mode
+                mode,
+                "{path}"
             );
         }
         assert_eq!(
@@ -2842,12 +2817,6 @@ mod runtime_tests {
             }],
         };
         let scratch = Scratch::new();
-        scratch.write("etc/init.d/net.lo", b"#!/sbin/openrc-run\n");
-        fs::set_permissions(
-            scratch.0.join("etc/init.d/net.lo"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
         let plan = crate::model::InstallPlan::new(Target::Gentoo);
         let mut runner = crate::command::MockRunner::new(
             (0..16).map(|_| crate::command::CommandOutput::new(Some(0), vec![], vec![])),
@@ -2859,10 +2828,7 @@ mod runtime_tests {
                 .iter()
                 .all(|call| call.args.iter().any(|arg| arg == "rc-update"))
         );
-        assert_eq!(
-            fs::read_link(scratch.0.join("etc/init.d/net.ens3")).unwrap(),
-            Path::new("net.lo")
-        );
+        assert!(!scratch.0.join("etc/init.d/net.ens3").exists());
         assert!(
             runner
                 .calls()

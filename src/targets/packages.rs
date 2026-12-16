@@ -72,7 +72,6 @@ pub fn package_plan(
                 "openssh",
                 "ca-certificates",
                 "dhcpcd",
-                "ifupdown-ng",
                 // Boot refresh requires the real util-linux mount inspector.
                 "findmnt",
                 plan.system.root_filesystem.maintenance_package(),
@@ -147,6 +146,7 @@ pub fn pacstrap_packages(
         "ca-certificates".into(),
         "gnupg".into(),
         "dosfstools".into(),
+        "dhcpcd".into(),
         "openssh".into(),
         root_filesystem.maintenance_package().into(),
     ];
@@ -226,7 +226,6 @@ pub fn emerge_package_set_for_plan(
         configuration.kernel,
         "sys-fs/dosfstools",
         "sys-apps/openrc",
-        "net-misc/netifrc",
         "net-misc/dhcpcd",
         "net-dns/openresolv",
         "sys-kernel/dracut",

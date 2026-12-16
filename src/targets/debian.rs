@@ -89,13 +89,13 @@ pub fn apt_package_list_for_plan(
     let mut packages = vec![
         "ca-certificates".to_owned(),
         "systemd-sysv".to_owned(),
-        "systemd-resolved".to_owned(),
         "openssh-server".to_owned(),
         plan.system.root_filesystem.maintenance_package().to_owned(),
         configuration.kernel.to_owned(),
         "dosfstools".to_owned(),
         "initramfs-tools".to_owned(),
         "iproute2".to_owned(),
+        "dhcpcd".to_owned(),
     ];
     if plan.account_name() != "root" {
         packages.push("sudo".to_owned());
