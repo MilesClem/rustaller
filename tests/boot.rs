@@ -11,6 +11,7 @@ fn entry() -> rustaller_boot_core::Entry {
         version: None,
         kernel: "/rustaller-1-1/kernel-0".into(),
         initrds: vec!["/rustaller-1-1/initrd-0".into()],
+        extra_cmdline: None,
     }
 }
 #[test]
@@ -261,7 +262,11 @@ mod generations {
             next.entry("previous").unwrap().kernel,
             first.default_entry().kernel
         );
-        assert_eq!(next.entries.len(), 3);
+        assert_eq!(next.entries.len(), 4);
+        assert_eq!(
+            next.entry("rescue").unwrap().extra_cmdline.as_deref(),
+            Some("single systemd.unit=rescue.target")
+        );
         assert!(next.default_entry().initrds[0].contains("microcode-0"));
         assert!(next.default_entry().initrds[1].contains("initrd-0"));
         assert!(
@@ -624,4 +629,29 @@ fn xfs_and_ext4_options_roundtrip_and_invalid_boot_geometry_fail_closed() {
         rustaller::shared::storage::planned_partitions(BootMode::Bios, 1024 * 1024 * 1024, 512)
             .is_err()
     );
+}
+
+#[test]
+fn rescue_entry_appends_only_its_own_command_line() {
+    let text = r#"schema_version = 1
+[linux]
+root = "UUID=1234-abcd"
+rootfstype = "xfs"
+[entries.current]
+kernel = "/generation/kernel"
+initrds = ["/generation/initrd"]
+[entries.rescue]
+kernel = "/generation/kernel"
+initrds = ["/generation/initrd"]
+extra_cmdline = "single systemd.unit=rescue.target"
+"#;
+    let config = rustaller_boot_core::Config::parse(text).unwrap();
+    let current = config
+        .cmdline_for_entry(config.entry("current").unwrap())
+        .unwrap();
+    let rescue = config
+        .cmdline_for_entry(config.entry("rescue").unwrap())
+        .unwrap();
+    assert!(!current.contains("systemd.unit"));
+    assert!(rescue.ends_with("single systemd.unit=rescue.target"));
 }

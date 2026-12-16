@@ -39,7 +39,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut plan_file = rustaller::plan_file::PrivatePlanFile::open(plan)?;
             plan_file.persist();
             let plan = plan_file.read()?;
-            rustaller::host::workflow::run_install(&plan, Some(&confirmation))?;
+            let worker = std::fs::read(std::env::current_exe()?)?;
+            rustaller::host::workflow::run_install_with_worker(
+                &plan,
+                Some(&confirmation),
+                &worker,
+            )?;
         }
         WorkerAction::Reset => {
             println!("{}", rustaller::worker::install::cancel_live(&mut runner)?)

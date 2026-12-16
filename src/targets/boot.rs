@@ -574,6 +574,11 @@ fn refresh_inner(runner: &mut impl CommandRunner, root: &Path, installing: bool)
         && active.lines().any(is_integrity_record)
         && unchanged(&boot, active, &pairs, &microcode)?
         && root_identity(active, &state)?
+        && cfg.entry("rescue").is_some_and(|rescue| {
+            cfg.entry("current").is_some_and(|current| {
+                rescue.kernel == current.kernel && rescue.initrds == current.initrds
+            })
+        })
         && cfg
             .entries
             .iter()
@@ -706,8 +711,11 @@ fn config_text(boot: &Path, name: &str) -> Result<Option<String>> {
 
 fn validate_toml(boot: &Path, text: &str, mode: BootMode) -> Result<rustaller_boot_core::Config> {
     let cfg = rustaller_boot_core::Config::parse(text).map_err(|e| e.to_string())?;
-    let cmdline_len = cfg.cmdline().map_err(|e| e.to_string())?.len();
     for entry in &cfg.entries {
+        let cmdline_len = cfg
+            .cmdline_for_entry(entry)
+            .map_err(|e| e.to_string())?
+            .len();
         let check = || {
             let kernel = checked_source(boot, &boot.join(&entry.kernel[1..]))?;
             let sizes = entry
@@ -1081,7 +1089,11 @@ fn publish_toml(
     let boot = root.join("boot");
     let policy = BootDriverPolicy::read(root)?;
     let old = active.map(|(_, cfg)| cfg);
-    let mut names = std::collections::BTreeSet::from(["current".to_owned(), "previous".to_owned()]);
+    let mut names = std::collections::BTreeSet::from([
+        "current".to_owned(),
+        "previous".to_owned(),
+        "rescue".to_owned(),
+    ]);
     let mut entries = Vec::new();
     for (i, (version, k, rd)) in pairs.iter().enumerate() {
         let name = if i == 0 {
@@ -1112,8 +1124,13 @@ fn publish_toml(
                 .chain(std::iter::once(rd))
                 .map(|p| format!("/{p}"))
                 .collect(),
+            extra_cmdline: None,
         });
     }
+    let mut rescue = entries[0].clone();
+    rescue.name = "rescue".into();
+    rescue.extra_cmdline = Some("single systemd.unit=rescue.target".into());
+    entries.push(rescue);
     let matches_family = |entry: &Entry| {
         family.is_none_or(|family| {
             entry
@@ -1569,6 +1586,7 @@ mod tests {
             version: Some("linux".into()),
             kernel: "/rustaller-1-1/kernel-0".into(),
             initrds: vec!["/rustaller-1-1/initrd-0".into()],
+            extra_cmdline: None,
         };
         d.write(
             "boot/rustaller/boot.toml",

@@ -71,6 +71,8 @@ pub struct Entry {
     pub kernel: String,
     /// Ordered Linux external initrd stream: early microcode first, main initramfs last.
     pub initrds: Vec<String>,
+    /// Entry-only arguments appended after the shared Linux command line.
+    pub extra_cmdline: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -134,6 +136,7 @@ struct Paths {
     version: Option<String>,
     kernel: String,
     initrds: Vec<String>,
+    extra_cmdline: Option<String>,
 }
 
 impl Config {
@@ -162,6 +165,7 @@ impl Config {
                 version: paths.version,
                 kernel: paths.kernel,
                 initrds: paths.initrds,
+                extra_cmdline: paths.extra_cmdline,
             })
             .collect();
         let config = Self {
@@ -174,6 +178,9 @@ impl Config {
             return Err(Error("configured default boot entry is absent"));
         }
         config.cmdline()?;
+        for entry in &config.entries {
+            config.cmdline_for_entry(entry)?;
+        }
         Ok(config)
     }
 
@@ -193,6 +200,32 @@ impl Config {
             selected.name != "previous"
                 && (previous.kernel != selected.kernel || previous.initrds != selected.initrds)
         })
+    }
+
+    pub fn cmdline_for_entry(&self, entry: &Entry) -> Result<String, Error> {
+        let mut args = self.cmdline()?;
+        if let Some(extra) = &entry.extra_cmdline {
+            if !valid_cmdline(extra) || extra.trim().is_empty() {
+                return Err(Error("invalid entry command line"));
+            }
+            for token in extra.split_ascii_whitespace() {
+                let key = token.split('=').next().unwrap_or("").trim_matches('"');
+                if matches!(
+                    key,
+                    "root" | "rootfstype" | "rootflags" | "ro" | "rw" | "console" | "initrd"
+                ) {
+                    return Err(Error(
+                        "entry command line cannot override managed arguments",
+                    ));
+                }
+            }
+            args.push(' ');
+            args.push_str(extra.trim());
+        }
+        if args.len() > MAX_CMDLINE_BYTES {
+            return Err(Error("Linux command line exceeds 2047 bytes"));
+        }
+        Ok(args)
     }
 
     pub fn cmdline(&self) -> Result<String, Error> {

@@ -206,6 +206,10 @@ pub fn run_from_files<R: CommandRunner>(
     let rebound =
         validate_live_plan_for_runtime(rebound, architecture.trim(), crate::RUNTIME_VERSION)?;
     install::validate_install_options(&rebound, &manifest)?;
+    let boot_facts = crate::host::boot_facts::BootFacts::collect(runner, Path::new("/"), disk)
+        .map_err(LiveInstallError::Invalid)?;
+    let _boot_plan = crate::host::boot_facts::BootPlan::new(rebound.plan(), boot_facts)
+        .map_err(LiveInstallError::Invalid)?;
     resources::validate_storage(
         rebound.plan(),
         firmware,

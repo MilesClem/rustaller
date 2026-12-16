@@ -1,51 +1,78 @@
 # Rustaller
 
-轻量、以 Rust 为主的 Linux x86_64 重装工具，源自
-[bin456789/reinstall](https://github.com/bin456789/reinstall)，采用 GPL-3.0-only。
-程序检查原系统、认证安装资源，经 kexec 进入 Alpine Live，安装 Alpine、Debian、
-Arch 或 Gentoo，并配置新系统。
+**在真实的磁盘上，从容完成一次系统重生。**
 
-**当前为具有真实清盘能力的开发预览，四发行版 BIOS/UEFI 完整验收尚未完成。
-请备份数据并保留独立控制台/VNC，不要用于唯一生产机。**
+Rustaller 是一款面向 Linux amd64 的 TUI 系统重装工具，源自
+[bin456789/reinstall](https://github.com/bin456789/reinstall)，以 Rust 编写，遵循
+GPL-3.0-only 许可。它先审视现有主机，再经 kexec 进入内存中的 Alpine Live，
+安装 Alpine、Debian、Arch 或 Gentoo，并以统一的 Rustaller Boot 引导新系统。
 
-| 目标发行版 | 固定内核包 | init |
+> **这是一项会擦除磁盘的开发预览工具。**
+> 完整四发行版 BIOS/UEFI 验收仍在进行。请先备份数据，并保留独立控制台或 VNC；
+> 不要将唯一生产机作为试验场。
+
+## 支持范围
+
+| 发行版 | 固定内核 | 初始化系统 |
 | --- | --- | --- |
 | Alpine | `linux-virt` | OpenRC |
 | Debian | `linux-image-cloud-amd64` | systemd |
 | Arch | `linux-cachyos-server` | systemd |
 | Gentoo | `sys-kernel/gentoo-kernel-bin` | OpenRC |
 
+仅支持 **Linux amd64（x86_64）**、BIOS 或 UEFI、XFS/ext4 根文件系统。
+Secure Boot、Wi-Fi 与 32 位目标系统不在支持范围内。
+
+## 快速开始
+
 ```console
 cargo xtask bundle
 ./target/x86_64-unknown-linux-musl/release/rustaller
 ```
 
-发布包为纯 TUI，必须在交互终端中无参数运行。实际安装需要 root、通过预检并输入完整磁盘
-身份确认令牌。安装或通过 SSH 进入 Live 救援需要在 **Account and SSH** 中添加至少一个有效公钥。
-SSH 仅允许公钥认证。默认账户 `admin` 具备免密码 sudo，且禁止 root 直接 SSH 登录。
-如需使用 root 账户，须在账号页面明确选择。
-**System tools > Inspect this host** 只读，无需提供公钥。根文件系统默认为 XFS，也可选择 ext4，支持 DNS/网络策略
-及可选目标 swapfile。自动流程要求 kexec，最后仅重启一次；失败保留 Live 救援。
-新系统统一使用 [rustaller-boot](docs/ARCHITECTURE.md#boot-subsystem)，默认 FAT32（`/boot`）加根分区；BIOS 大盘使用带专用
-引导分区的 GPT。
-TUI 对照展示检测到的当前系统与安装计划。安装默认采用 Minimal 配置。
-切换内核前可在 **System tools > Cancel installer preparation** 取消已准备的安装并保留原系统运行。
+发布包是纯 TUI，须在交互终端中无参数启动。请以 root 运行：
 
-只读主机检查涵盖客户机可见的 CPU/ISA 级别、内存与 swap、存储、虚拟化、固件及网络，
-不运行基准测试或第三方脚本。Arch 需要经过认证的 CachyOS 软件源，并按虚拟机可用的
-CPU 指令集选择仓库。Gentoo 使用经过认证的 `amd64-nomultilib-openrc` stage3。
-测试文档区分当前验收与历史结果。
+```console
+sudo ./rustaller-x86_64-linux-musl
+```
 
-仅支持从正在运行且租约匹配的 dhcpcd 有线以太网配置继承策略。其他网络管理器、
-静态自动发现及 Wi-Fi 不支持；请使用显式 MAC 绑定策略。
-所有目标系统统一使用 dhcpcd 管理地址、路由与 DNS。[网络配置与限制](docs/GUIDE.md#target-configuration-reference)
+首次使用可按以下顺序操作：
 
-- [架构](docs/ARCHITECTURE.md)
-- [安装、要求与使用方法](docs/GUIDE.md)
-- [目标系统配置](docs/GUIDE.md#target-configuration-reference)
-- [安全与信任边界](docs/GUIDE.md#security-and-trust-boundaries)
-- [测试与实际验收限制](docs/ARCHITECTURE.md#testing-and-acceptance)
-- [历史 QEMU 验收报告与证据](docs/VERIFICATION-FOLLOWUP-2026-11-19.md)
-- [开发、构建、发布与来源](docs/ARCHITECTURE.md#development-build-and-release)
+1. **Install a system**：选择目标发行版。
+2. **Account and SSH**：设置管理员与至少一个 SSH 公钥。
+3. 配置磁盘、网络、DNS、swap 等选项。
+4. **Review installation**：核对完整计划。
+5. 运行只读预检，输入与目标磁盘绑定的确认令牌。
+6. 程序进入 Alpine Live 完成安装，成功后重启一次。
+
+默认账户 `admin` 仅允许公钥登录，并拥有免密码 sudo；root 直连默认关闭，
+如需启用须明确选择。私钥不会进入安装计划，也不会被复制到新系统。
+
+## 设计要点
+
+- **先确认，后擦除。** 磁盘身份、固件与安装计划共同绑定确认令牌；进入 Live 后再次核验设备身份。
+- **原系统只读，安装在内存中进行。** 分区与写入发生在 Alpine Live，目标系统挂载于 `/os`。
+- **资源来源可信。** 校验官方元数据、签名与哈希，并保留各发行版原生包管理器的签名验证。
+- **网络栈统一。** 所有目标系统由 dhcpcd 管理地址、路由与 DNS；不引入 NetworkManager 或 systemd-networkd。
+- **引导世代清晰。** 自研 BIOS/UEFI 引导器读取同一份 `boot.toml`，支持 `current` / `previous` 代际与恢复配置。
+- **失败留在 Live。** 安装失败不会请求最终重启，救援 SSH 与控制台仍可使用。
+
+主机检查覆盖 CPU/ISA、内存、存储、虚拟化、固件与网络，不运行基准测试或第三方脚本。
+Arch 会依据客户机可见的 CPU 能力选择经过认证的 CachyOS 仓库；Gentoo 仅接受官方
+`amd64-nomultilib-openrc` stage3。
+
+## 使用边界
+
+- 自动继承源网络仅支持正在运行且租约匹配的 **dhcpcd 有线以太网**；其他环境请使用显式 MAC 绑定策略。
+- 默认 Minimal 配置，根文件系统默认 XFS；可改用 ext4。
+- 自动安装要求 kexec，成功完成后仅重启一次。
+- 安装前可在 **System tools > Cancel installer preparation** 取消已准备的交接。
+- 单元测试与静态检查不能替代真实虚拟机验收；当前状态与历史证据请以测试文档为准。
+
+## 文档
+
+- [用户与管理员指南](docs/GUIDE.md)：安装、配置、救援与安全边界。
+- [架构、引导、开发与测试](docs/ARCHITECTURE.md)：模块职责、重装流程、构建发布及验收方法。
+- [历史验收与证据](docs/VERIFICATION-FOLLOWUP-2026-11-19.md)：保留原始记录，不改写历史结论。
 
 [English](README.en.md) · [许可证](LICENSE)
