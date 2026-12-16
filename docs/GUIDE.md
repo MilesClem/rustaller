@@ -268,6 +268,16 @@ enters the plan. Back up the private key to the client before erasing its disk.
 - **Installation profile** controls package policy; **Target swapfile** contains
   opt-in size and swappiness settings.
 
+Preflight now includes a Boot plan: firmware vendor/version, storage transport,
+logical-sector size, partition table, loader and rescue state. BIOS requires a
+512-byte logical-sector disk; 4Kn disks must use UEFI. SeaBIOS with NVMe, PVSCSI or
+virtio-SCSI shows an explicit option-ROM warning.
+
+After installation, the Rustaller Boot menu includes `current`, optional
+`previous`, and `rescue`. Rescue reuses the current kernel/initramfs and requests
+systemd rescue or OpenRC single-user mode. It does not reinstall or erase the
+system. Use it when the normal root or service configuration prevents boot.
+
 See [configuration](GUIDE.md#target-configuration-reference) for ranges and compatibility. Installation
 failure retains Alpine Live rescue. Runtime acceptance remains listed in
 [testing](ARCHITECTURE.md#testing-and-acceptance).

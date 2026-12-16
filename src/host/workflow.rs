@@ -30,6 +30,13 @@ pub fn inspect_plan(plan: &InstallPlan) -> (crate::host::inspect::PreflightRepor
     let (mut report, confirmation) = match inspected {
         Ok((manifest, confirmation)) => {
             let mut report = crate::host::inspect::report(&mut runner, root, plan, &manifest);
+            if let Ok(facts) =
+                crate::host::boot_facts::BootFacts::collect(&mut runner, root, &manifest.disk)
+                && let Ok(boot_plan) = crate::host::boot_facts::BootPlan::new(plan, facts)
+            {
+                report.warning.push_str("\nBoot plan:\n");
+                report.warning.push_str(&boot_plan.summary());
+            }
             report.warning.push_str("\nOffline inventory checked. Source authentication, kexec readiness and package availability are checked during installation preparation.");
             if !manifest.disk.has_device_identifier() && plan.hold != Some(1) {
                 report.warning.push_str("\nReduced disk identity uses the controller slot, partition-table ID and geometry. Check the volume assignment with your provider before authorizing ERASE-TOPOLOGY.");
@@ -63,12 +70,21 @@ pub fn run_plan(plan: &InstallPlan) -> Result<(), String> {
 }
 
 pub fn run_install(plan: &InstallPlan, provided_confirmation: Option<&str>) -> Result<(), String> {
+    let worker = crate::worker_bytes();
+    run_install_with_worker(plan, provided_confirmation, worker)
+}
+
+pub fn run_install_with_worker(
+    plan: &InstallPlan,
+    provided_confirmation: Option<&str>,
+    worker: &[u8],
+) -> Result<(), String> {
     if !plan.target.is_automatic() {
         return Err("Select an installation or Alpine Live rescue route.".into());
     }
     plan.validate_install_credentials()
         .map_err(|error| error.to_string())?;
-    if crate::worker_bytes().is_empty() {
+    if worker.is_empty() {
         return Err("matching rustaller-worker is not embedded".into());
     }
     let mut owned_plan = plan.clone();
@@ -94,6 +110,7 @@ pub fn run_install(plan: &InstallPlan, provided_confirmation: Option<&str>) -> R
         deployment.manifest.disk.device, deployment.manifest.disk.size_bytes
     );
     println!("Firmware: {}", deployment.manifest.boot_mode.as_str());
+    println!("{}", deployment.boot_plan.summary());
     if !deployment.manifest.disk.has_device_identifier() && plan.hold != Some(1) {
         println!(
             "Reduced disk identity uses the controller slot, partition-table ID and geometry. Check the volume assignment with your provider before authorizing ERASE-TOPOLOGY."
@@ -126,14 +143,8 @@ pub fn run_install(plan: &InstallPlan, provided_confirmation: Option<&str>) -> R
         return Err("Installation cancelled: disk identity confirmation did not match".into());
     }
     println!("Preparing authenticated Alpine Live and the private installation plan...");
-    let prepared = handoff::prepare(
-        &mut runner,
-        plan,
-        &deployment,
-        &confirmation,
-        crate::worker_bytes(),
-    )
-    .map_err(|error| error.to_string())?;
+    let prepared = handoff::prepare(&mut runner, plan, &deployment, &confirmation, worker)
+        .map_err(|error| error.to_string())?;
     if plan.hold == Some(0) {
         println!("Prepared files: {}", prepared.workspace().display());
         if !io::stdin().is_terminal() {

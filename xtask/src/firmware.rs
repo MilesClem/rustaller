@@ -1,5 +1,5 @@
 //! Build freestanding firmware separately from Linux deployment binaries.
-use std::{ffi::OsStr, fs, path::Path, process::Command};
+use std::{env, ffi::OsStr, fs, path::Path, process::Command};
 
 fn checked(cmd: &mut Command, what: &str) -> Result<(), String> {
     let status = cmd.status().map_err(|e| format!("{what}: {e}"))?;
@@ -9,6 +9,9 @@ fn checked(cmd: &mut Command, what: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> Result<(), String> {
+    let assembler = env::var_os("AS").unwrap_or_else(|| OsStr::new("as").to_owned());
+    let ld = env::var_os("LD").unwrap_or_else(|| OsStr::new("ld").to_owned());
+    let objcopy = env::var_os("OBJCOPY").unwrap_or_else(|| OsStr::new("objcopy").to_owned());
     let target = "i686-unknown-linux-gnu";
     checked(
         Command::new(cargo)
@@ -41,7 +44,7 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
     )?;
     let obj = out.join("bios-mbr.o");
     checked(
-        Command::new("as")
+        Command::new(&assembler)
             .arg("--32")
             .arg(root.join("boot/bios/stage1.S"))
             .arg("-o")
@@ -49,7 +52,7 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
         "BIOS bootstrap assembly",
     )?;
     checked(
-        Command::new("ld")
+        Command::new(&ld)
             .args(["-m", "elf_i386", "-Ttext", "0x7c00", "--oformat", "binary"])
             .arg(&obj)
             .arg("-o")
@@ -65,7 +68,7 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
         return Err("expected i386 BIOS ELF linked at 0x10000".into());
     }
     checked(
-        Command::new("objcopy")
+        Command::new(&objcopy)
             .args(["-O", "binary"])
             .arg(elf)
             .arg(out.join("bios-stage2.bin")),
