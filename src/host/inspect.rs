@@ -1131,14 +1131,7 @@ fn network(runner: &mut impl CommandRunner, root: &Path) -> NetworkFacts {
         .filter(|name| {
             matches!(
                 name.as_str(),
-                "systemd-network"
-                    | "systemd-networkd"
-                    | "NetworkManager"
-                    | "dhcpcd"
-                    | "dhclient"
-                    | "connmand"
-                    | "wickedd"
-                    | "networking"
+                "systemd-network" | "dhcpcd" | "dhclient" | "connmand" | "wickedd" | "networking"
             )
         })
         .collect();

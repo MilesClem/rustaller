@@ -49,7 +49,7 @@ mod debian {
     }
 
     #[test]
-    fn apt_install_order_and_package_selection_preserve_networkd_systemd_requirements() {
+    fn apt_install_order_and_package_selection_preserve_dhcpcd_and_systemd_init() {
         let firmware = vec!["firmware-linux".to_owned()];
         let mut plan = InstallPlan::new(Target::Debian);
         let packages = apt_package_list_for_plan(&plan, &firmware).unwrap();
@@ -58,13 +58,13 @@ mod debian {
             [
                 "ca-certificates",
                 "systemd-sysv",
-                "systemd-resolved",
                 "openssh-server",
                 "xfsprogs",
                 "linux-image-cloud-amd64",
                 "dosfstools",
                 "initramfs-tools",
                 "iproute2",
+                "dhcpcd",
                 "sudo",
                 "firmware-linux"
             ]
@@ -366,7 +366,6 @@ mod target_config {
             "sys-fs/dosfstools",
             "sys-fs/xfsprogs",
             "sys-apps/openrc",
-            "net-misc/netifrc",
             "net-misc/dhcpcd",
             "net-dns/openresolv",
             "app-admin/sudo",

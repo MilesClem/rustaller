@@ -64,27 +64,6 @@ pub(crate) fn atomic_write<E: From<io::Error>>(
     .into())
 }
 
-/// Replace the link itself, never its target; the caller validates ownership
-/// and parent confinement. Keep bootstrap DNS in place until rename succeeds.
-pub(crate) fn atomic_symlink(path: &Path, target: &Path) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("link has no parent"))?;
-    for _ in 0..16 {
-        let temporary = temporary_path(parent);
-        match std::os::unix::fs::symlink(target, &temporary) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
-        }
-        return finish_publication(&temporary, path, Ok(()));
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "cannot allocate a temporary link",
-    ))
-}
-
 fn temporary_path(parent: &Path) -> std::path::PathBuf {
     let sequence = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
     parent.join(format!(".rustaller.tmp.{}.{sequence}", std::process::id()))

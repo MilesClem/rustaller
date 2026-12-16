@@ -124,21 +124,6 @@ impl DnsConfig {
         }
         Ok(Some(text))
     }
-    pub fn networkd_settings(&self) -> Result<Option<String>, SystemConfigError> {
-        self.validate()?;
-        if self.mode == DnsMode::Auto {
-            return Ok(None);
-        }
-        let mut text = "[Network]\nDNS=\nDomains=\n".to_owned();
-        for server in &self.servers {
-            text.push_str(&format!("DNS={}\n", server.to_canonical()));
-        }
-        if !self.search_domains.is_empty() {
-            text.push_str(&format!("Domains={}\n", self.search_domains.join(" ")));
-        }
-        text.push_str("[DHCPv4]\nUseDNS=no\nUseDomains=no\n[DHCPv6]\nUseDNS=no\nUseDomains=no\n[IPv6AcceptRA]\nUseDNS=no\nUseDomains=no\n");
-        Ok(Some(text))
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

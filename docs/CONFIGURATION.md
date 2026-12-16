@@ -31,11 +31,10 @@ Automatic capture dispatches per Ethernet link.
 
 | Source | Supported policy and evidence |
 | --- | --- |
-| systemd-networkd | Applied flat profile with explicit `DHCP=` and `IPv6AcceptRA=`, without drop-ins or global overrides |
-| NetworkManager | Active wired connection UUID and matching manual, DHCP, RA or disabled policy, read via `nmcli` without secrets |
-| ifupdown and ifupdown-ng | Applied interface state and unchanged flat static or supported DHCP configuration |
-| dhcpcd | Active daemon and matching DHCPv4 lease with a supported address family configuration |
-| iwd and NetworkManager Wi-Fi | Detected as wireless association, independently of IP ownership. Handoff stops before erasure because firmware and private credential reassociation are unavailable. |
+| dhcpcd | Active daemon and matching DHCPv4 lease with a supported address-family configuration |
+
+NetworkManager, systemd-networkd, ifupdown/netifrc and wireless association are
+not inspected or inherited. Use an explicit wired Ethernet policy on those hosts.
 
 Conflicting ownership, custom DHCP identities, VPNs, tunnels, bridges, bonds,
 policy routing and unsupported address combinations require an explicit Ethernet
@@ -54,12 +53,14 @@ rustaller debian --inspect --network-mac=52:54:00:12:34:56 --dhcp4 \
 
 The TUI includes these address fields under **Network and DNS → Explicit
 address policy**. Review the effective settings before confirming the disk.
-Gentoo OpenRC targets use Gentoo's netifrc/dhcpcd/openresolv conventions, rather
-than Alpine's ifupdown-ng files. Per-interface `/etc/conf.d/net` settings preserve
-supported static addresses, DHCPv4/DHCPv6/RA and off-link default routes. MAC-bound
-udev rules stabilize the target interface names; the matching `net.INTERFACE`
-services and SSH are added to OpenRC runlevels. Static DNS suppresses client
-resolver replacement.
+All targets use dhcpcd as the sole IP configuration owner. It receives one
+MAC-bound interface stanza per link, with independent static/DHCPv4/DHCPv6/RA
+policy. Static DNS writes `/etc/resolv.conf` and disables the dhcpcd resolver
+hook; automatic DNS remains under dhcpcd ownership. There is no resolved stub
+symlink or second address manager. MAC-bound udev rules stabilize non-Alpine
+interface names. Alpine's one-shot Rust first-boot repair rewrites the matching
+`interface` lines in `/etc/dhcpcd.conf` before dhcpcd starts. The bounded exit
+hook applies an optional MTU after native address configuration.
 DHCP/RA address, route and client-identity overrides outside the supported policy
 are refused. DNS overrides are selected through the installation plan.
 Only supported Ethernet-style links and simple main-table routing are inherited.
@@ -88,18 +89,14 @@ fallback. RA-only Live networking uses the source resolver or explicit DNS.
 DHCP events preserve explicit resolver settings. DHCP service diagnostics are
 available in `/var/log/rustaller-network.log` in Live.
 
-Systemd targets use networkd files matching MAC addresses, so interface renaming
-does not affect matching. Static default gateways use on-link routing for provider
-/32 and /128 layouts. DHCP/RA lease addresses and gateways are not pinned as static
-boot routes. DHCPv6 without RA uses `WithoutRA=solicit`.
+Static gateways are rendered as dhcpcd static routers. DHCP/RA addresses and
+gateways are never pinned as static boot configuration. DHCPv6 without RA is
+selected with `noipv6rs` while retaining DHCPv6; RA-only operation uses
+`nodhcp6`. Global `noipv6` suppresses all IPv6 configuration when disabled.
 
-Alpine uses ifupdown-ng and dhcpcd. The renderer explicitly selects client address
-families, RA and SLAAC; RA-only operation retains automatic DNS, and DHCPv6 without
-RA requests IA_NA. Additional static addresses/default routes use bounded native
-`ip` hooks. Its one-shot Rust first-boot repair waits up to 15 seconds for the
-planned MACs and rewrites their interface names before native networking starts.
-Administratively down links and links without carrier can be configured. A
-failed repair retains the service and MAC metadata for recovery or the next boot.
+Alpine's one-shot Rust first-boot repair waits up to 15 seconds for the planned
+MACs and rewrites their interface names before dhcpcd starts. A failed repair
+retains the service and MAC metadata for recovery or the next boot.
 IPv6 disable suppresses IPv6 addresses, routes, DHCPv6, RA and
 link-local target configuration; at least one supported IPv4 path is required.
 
