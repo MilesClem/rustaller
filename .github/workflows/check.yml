@@ -24,6 +24,7 @@ jobs:
           persist-credentials: false
           ref: ${{ inputs.release_tag || github.ref }}
       - name: Install Rust toolchain
+        # i686 is internal to the BIOS stage2 protected-mode loader, not a supported OS target.
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target x86_64-unknown-linux-musl --target x86_64-unknown-uefi --target i686-unknown-linux-gnu
       - name: Install test utilities
         run: sudo apt-get update && sudo apt-get install --yes openssh-client
@@ -37,8 +38,13 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: cargo xtask dist --tag "$RELEASE_TAG"
-      - name: Smoke test help without installation
-        run: target/x86_64-unknown-linux-musl/release/rustaller --help
+      - name: Smoke test TUI-only entry without a terminal
+        run: |
+          if target/x86_64-unknown-linux-musl/release/rustaller >/tmp/rustaller-smoke.out 2>/tmp/rustaller-smoke.err; then
+            echo "expected a noninteractive terminal error"
+            exit 1
+          fi
+          grep -F "requires an interactive terminal" /tmp/rustaller-smoke.err
       - name: Upload preview package
         if: inputs.release_tag != ''
         uses: actions/upload-artifact@v7.0.2

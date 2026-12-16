@@ -1190,7 +1190,7 @@ pub fn valid_alpine_signature(status: &str) -> bool {
     valid
 }
 
-/// Resolve and validate credentials before the CLI authorizes a handoff.
+/// Resolve and validate credentials before the TUI authorizes a handoff.
 /// Only supported public-key lines leave this function.
 pub fn resolve_public_keys<R: CommandRunner>(
     runner: &mut R,

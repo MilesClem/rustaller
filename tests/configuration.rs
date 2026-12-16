@@ -144,7 +144,6 @@ mod postinstall {
 mod system_config {
     use rustaller::codec::{PlanCodecError, decode_plan, encode_plan};
     use rustaller::config::{DnsConfig, DnsMode, InstallProfile, SystemConfig, SystemConfigError};
-    use rustaller::host::args::{CliOutcome, parse_args};
     use rustaller::model::{BootMode, InstallPlan, PlanError, Target};
     use rustaller::targets::packages::{
         PRESERVED_ROOTS, apply_package_policy, arch_policy, cleanup_plan,
@@ -236,26 +235,19 @@ mod system_config {
     }
 
     #[test]
-    fn minimal_cli_options_roundtrip_and_old_plan_schemas_fail_closed() {
-        let CliOutcome::Plan(plan) = parse_args([
-            "debian",
-            "--minimal",
-            "--with-tools",
-            "--keep-docs",
-            "--keep-package-cache",
-            "--dns",
-            "1.1.1.1,2606:4700:4700::1111",
-            "--dns-search",
-            "example.internal",
-        ])
-        .unwrap() else {
-            panic!("plan")
-        };
-        assert_eq!(plan.system.profile, InstallProfile::Minimal);
-        assert!(plan.system.with_tools);
-        assert!(plan.system.keep_docs);
-        assert!(plan.system.keep_package_cache);
-        assert_eq!(plan.system.dns, dns());
+    fn minimal_plan_options_roundtrip_and_old_plan_schemas_fail_closed() {
+        let mut plan = InstallPlan::new(Target::Debian);
+        plan.username = Some("admin".into());
+        plan.ssh_keys = vec![
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2kmWV2TOsArVwWboLjrmQX8eZ7Dw6P/7uF6m2L9TM+ test"
+                .into(),
+        ];
+        plan.system.profile = InstallProfile::Minimal;
+        plan.system.with_tools = true;
+        plan.system.keep_docs = true;
+        plan.system.keep_package_cache = true;
+        plan.system.dns = dns();
+        plan.validate().unwrap();
         let decoded = decode_plan(&encode_plan(&plan).unwrap()).unwrap();
         assert_eq!(decoded.system, plan.system);
         assert!(
@@ -263,28 +255,20 @@ mod system_config {
                 .unwrap()
                 .contains(&"linux-image-cloud-amd64".to_owned())
         );
-        for schema in [
-            1_u16,
-            2_u16,
-            3_u16,
-            4_u16,
-            rustaller::model::CURRENT_SCHEMA_VERSION + 1,
-        ] {
+        for schema in [1_u16, 2, 3, 4, rustaller::model::CURRENT_SCHEMA_VERSION + 1] {
             let mut bytes = b"RINSTALL\0".to_vec();
             bytes.extend_from_slice(&schema.to_le_bytes());
             assert!(
                 matches!(decode_plan(&bytes),Err(PlanCodecError::InvalidPlan(PlanError::UnsupportedSchema(value))) if value==schema)
             );
         }
-        for args in [
-            vec!["debian", "--dns-mode", "auto", "--dns", "1.1.1.1"],
-            vec!["debian", "--dns-mode", "static"],
-            vec!["debian", "--dns", "1.1.1.1:53"],
-            vec!["debian", "--dns-search", "example.com"],
-            vec!["debian", "--profile", "tiny"],
-        ] {
-            assert!(parse_args(args).is_err());
-        }
+        let mut automatic = plan.clone();
+        automatic.system.dns.mode = DnsMode::Auto;
+        assert!(automatic.validate().is_err());
+        let mut empty = plan.clone();
+        empty.system.dns.servers.clear();
+        assert!(empty.validate().is_err());
+        assert!("1.1.1.1:53".parse::<IpAddr>().is_err());
     }
 
     #[test]

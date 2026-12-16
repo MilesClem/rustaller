@@ -11,6 +11,9 @@ pub enum WorkerAction {
     LiveDhcpClient { family: String, mac: String },
     LiveDhcpEvent { family: String, event: String },
     LiveInstall { plan: String, manifest: String },
+    HostInspect { plan: String },
+    HostInstall { plan: String, confirmation: String },
+    HostReset,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -37,6 +40,22 @@ where
         [] => Ok(None),
         [command] if command == "--help" || command == "-h" => Ok(None),
         [command] if command == "reset" => Ok(Some(WorkerAction::Reset)),
+        [command] if command == "host-reset" => Ok(Some(WorkerAction::HostReset)),
+        [command, plan] if command == "host-inspect" && valid_private_path(plan) => {
+            Ok(Some(WorkerAction::HostInspect { plan: plan.clone() }))
+        }
+        [command, plan, confirmation]
+            if command == "host-install"
+                && valid_private_path(plan)
+                && !confirmation.is_empty()
+                && confirmation.len() <= 4096
+                && !confirmation.chars().any(char::is_control) =>
+        {
+            Ok(Some(WorkerAction::HostInstall {
+                plan: plan.clone(),
+                confirmation: confirmation.clone(),
+            }))
+        }
         [command] if command == "live-modules" => Ok(Some(WorkerAction::LiveModules)),
         [command] if command == "firstboot-fix" => Ok(Some(WorkerAction::FirstbootFix)),
         [command] if command == "cachyos-firstboot" => Ok(Some(WorkerAction::CachyosFirstboot)),

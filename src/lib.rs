@@ -7,7 +7,6 @@ pub mod config;
 pub mod deployment;
 mod fsutil;
 pub mod host {
-    pub mod args;
     pub mod boot;
     pub mod disk;
     pub mod handoff;
@@ -19,6 +18,7 @@ pub mod host {
     pub mod preflight;
     pub mod sources;
     pub mod ssh_keygen;
+    pub mod workflow;
 }
 pub mod model;
 pub mod plan_file;

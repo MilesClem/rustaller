@@ -34,6 +34,8 @@ impl Drop for TerminalMode {
 pub fn run(
     mut preflight: impl FnMut(&InstallPlan) -> Result<rustaller::host::inspect::PreflightReport, String>,
     mut execute: impl FnMut(&InstallPlan) -> Result<(), String>,
+    mut inspect: impl FnMut() -> Result<String, String>,
+    mut reset: impl FnMut() -> Result<String, String>,
 ) -> Result<(), String> {
     enable_raw_mode().map_err(|error| error.to_string())?;
     let _mode = TerminalMode;
@@ -77,6 +79,14 @@ pub fn run(
                             .map_err(|e| e.to_string())
                         })?;
                         wizard.keygen_complete(result);
+                    }
+                    Progress::Reset => {
+                        let result = native_terminal(&mut terminal, &mut reset)?;
+                        wizard.tool_complete("Cancel preparation result", result);
+                    }
+                    Progress::InspectHost => {
+                        let result = native_terminal(&mut terminal, &mut inspect)?;
+                        wizard.tool_complete("Read-only host inspection", result);
                     }
                     Progress::Cancel => return Ok(()),
                     Progress::Continue => {}

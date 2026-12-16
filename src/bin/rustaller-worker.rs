@@ -14,7 +14,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let action = parse_worker_args(std::env::args().skip(1))?;
     let Some(action) = action else {
         println!(
-            "Usage: rustaller-worker <live-install PLAN MANIFEST|reset|firstboot-fix|cachyos-firstboot|cleanup-openrc|initrd-network>\n\nRuntime version: {}\nInternal helper for the Rust rustaller installer.",
+            "Usage: rustaller-worker <live-install PLAN MANIFEST|reset|firstboot-fix|cachyos-firstboot|cleanup-openrc|initrd-network|host-inspect PLAN|host-install PLAN TOKEN|host-reset>\n\nRuntime version: {}\nInternal helper for the Rust rustaller installer.",
             rustaller::RUNTIME_VERSION
         );
         return Ok(());
@@ -22,6 +22,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut runner = SwapSafeRunner::new(SystemRunner);
     match action {
+        WorkerAction::HostReset => {
+            println!("{}", rustaller::host::workflow::reset_preparation()?);
+        }
+        WorkerAction::HostInspect { plan } => {
+            let mut plan_file = rustaller::plan_file::PrivatePlanFile::open(plan)?;
+            plan_file.persist();
+            let plan = plan_file.read()?;
+            let (report, confirmation) = rustaller::host::workflow::inspect_plan(&plan);
+            println!("{}", report.text());
+            if let Some(confirmation) = confirmation {
+                println!("Confirmation token: {confirmation}");
+            }
+        }
+        WorkerAction::HostInstall { plan, confirmation } => {
+            let mut plan_file = rustaller::plan_file::PrivatePlanFile::open(plan)?;
+            plan_file.persist();
+            let plan = plan_file.read()?;
+            rustaller::host::workflow::run_install(&plan, Some(&confirmation))?;
+        }
         WorkerAction::Reset => {
             println!("{}", rustaller::worker::install::cancel_live(&mut runner)?)
         }
