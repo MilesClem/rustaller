@@ -16,7 +16,13 @@ impl Wizard {
         match self.page() {
             Page::Home => {
                 add("Install a system  >".into(), Action::Open(Page::Targets));
+                add("System tools  >".into(), Action::Open(Page::Tools));
+                add("About and controls".into(), Action::Help);
                 add("Quit".into(), Action::Quit);
+            }
+            Page::Tools => {
+                add("Inspect this host (read-only)".into(), Action::InspectHost);
+                add("Cancel installer preparation".into(), Action::Reset);
             }
             Page::Targets => {
                 for (index, (label, _, _)) in CHOICES.iter().enumerate() {

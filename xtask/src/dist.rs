@@ -126,13 +126,14 @@ pub fn package(
 
 This build contains kexec handoff and disk-erasing installation actions. Full four-target BIOS/UEFI acceptance is pending. Use disposable test machines with console access.
 
-- Linux x86_64 static musl entry binary with matching worker embedded.
+- Linux x86_64 static musl TUI entry with matching internal worker embedded and also shipped separately for VM acceptance.
 - TUI enabled: {}.
 - Automatic installation runs through Alpine Live with these fixed target policies.
 {targets}- Minimal is the default footprint. Source PID 1 must be systemd or openrc-init. Use a verified Ethernet policy or explicit MAC-bound addressing.
-- Installation and Live rescue require SSH public keys. The default login is `{}` with sudo access. Set `--username root` for explicit root SSH access.
-- `--inspect` is read-only. An installation requires exact identity-bound confirmation.
-- `rustaller reset` cancels held preparation before handoff.
+- Installation and Live rescue require SSH public keys. The default login is `{}` with sudo access. Root SSH access can be selected explicitly in Account and SSH.
+- Run `rustaller` without arguments in an interactive terminal. The main menu includes installation, read-only host inspection, cancellation of installer preparation, and help.
+- System tools > Inspect this host is read-only. An installation requires exact identity-bound confirmation.
+- System tools > Cancel installer preparation cancels held preparation before handoff.
 - `rustaller-boot` uses FAT32 at `/boot`. New target roots support {filesystems}. See the testing documentation for firmware coverage.
 - Source commit `{}`, uncommitted changes {}.
 - Runtime compatibility `{}`.
@@ -147,6 +148,7 @@ Download `{ENTRY_NAME}` and verify it against `SHA256SUMS`. Source and the GPL-3
     );
     let files = [
         (ENTRY_NAME, host.as_slice(), 0o755),
+        ("rustaller-worker", worker.as_slice(), 0o755),
         ("LICENSE", license.as_slice(), 0o644),
         ("build-info.json", info.as_bytes(), 0o644),
     ];
@@ -272,7 +274,7 @@ mod tests {
         }
     }
     #[test]
-    fn package_contains_only_one_entry_binary_and_integrity_metadata() {
+    fn package_contains_tui_entry_internal_worker_and_integrity_metadata() {
         let scratch = Scratch::new();
         let artifacts = artifacts(&scratch);
         let output = scratch.0.join("dist");
@@ -288,7 +290,10 @@ mod tests {
             fs::read(output.join(ENTRY_NAME)).unwrap(),
             fs::read(artifacts.host).unwrap()
         );
-        assert!(!output.join("worker").exists());
+        assert_eq!(
+            fs::read(output.join("rustaller-worker")).unwrap(),
+            fs::read(artifacts.worker).unwrap()
+        );
         assert!(!output.join("upstream").exists());
         let metadata = fs::read_to_string(output.join("build-info.json")).unwrap();
         assert!(metadata.contains("\"installer_complete\": false"));
@@ -299,7 +304,7 @@ mod tests {
         assert!(notes.contains("SSH public keys"));
         assert!(notes.contains("New target roots support xfs, ext4"));
         let sums = fs::read_to_string(output.join("SHA256SUMS")).unwrap();
-        assert_eq!(sums.lines().count(), 3);
+        assert_eq!(sums.lines().count(), 4);
         for line in sums.lines() {
             let (hash, filename) = line.split_once("  ").unwrap();
             assert_eq!(hash, sha256(&fs::read(output.join(filename)).unwrap()));

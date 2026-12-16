@@ -11,7 +11,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [features]
-default = []
+default = ["tui"]
 tui = ["dep:ratatui", "dep:crossterm"]
 
 [dependencies]
@@ -27,6 +27,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "rustaller"
 path = "src/bin/rustaller.rs"
+required-features = ["tui"]
 
 [[bin]]
 name = "rustaller-worker"

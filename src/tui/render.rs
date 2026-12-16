@@ -1,5 +1,7 @@
 use super::PREVIEW;
 use super::state::{Page, Setting, View, Wizard};
+
+const HELP_TEXT: &str = "Rustaller is a TUI-only Linux x86_64 reinstallation tool.\n\nInstall flow: choose a system, configure the target, review, run read-only preflight, confirm the disk identity, then kexec into Alpine Live. Installation erases the selected disk.\n\nControls: Up/Down or j/k move; Enter/Right opens; Esc/Left goes back; F2 opens review from installation pages; Ctrl-C quits. Text editors support Left/Right, Home/End, Ctrl-U and paste.\n\nSystem tools: inspect this host without changing it, or cancel installer-owned preparation before handoff. Inspection does not authorize erasure.\n\nWi-Fi is unsupported. Automatic source inheritance requires verified dhcpcd; other hosts need an explicit Ethernet policy. Secure Boot is unsupported.\n\nAll target systems use dhcpcd and rustaller-boot. Installation plans are constructed and validated directly by the TUI workflow.";
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -181,15 +183,52 @@ impl Wizard {
                 );
                 "Enter/Esc: return to review  Up/Down/PgUp/PgDn: scroll  Ctrl-C: quit"
             }
-            View::ToolResult { message, scroll } => {
+            View::ToolResult {
+                title,
+                message,
+                scroll,
+            } => {
+                render_text(frame, body, title, message.clone(), scroll);
+                "Enter/Esc: return to menu  Up/Down/PgUp/PgDn: scroll  Ctrl-C: quit"
+            }
+            View::Help { scroll } => {
                 render_text(
                     frame,
                     body,
-                    "System ssh-keygen result",
-                    message.clone(),
+                    "About and controls",
+                    HELP_TEXT.to_owned(),
                     scroll,
                 );
-                "Enter/Esc: return to key settings  Up/Down/PgUp/PgDn: scroll  Ctrl-C: quit"
+                "Enter/Esc: return to main menu  Up/Down/PgUp/PgDn: scroll"
+            }
+            View::ConfirmReset { selected, offset } => {
+                let [message, choices, hint] = Layout::vertical([
+                    Constraint::Length(4),
+                    Constraint::Min(4),
+                    Constraint::Length(3),
+                ])
+                .areas(body);
+                frame.render_widget(
+                    Paragraph::new(
+                        "Cancel installer-owned preparation before handoff? This does not restore a disk that has already been erased.",
+                    )
+                    .wrap(Wrap { trim: false }),
+                    message,
+                );
+                render_list(
+                    frame,
+                    choices,
+                    "Confirm cancellation",
+                    vec!["Cancel preparation".into(), "Go back".into()],
+                    *selected,
+                    offset,
+                );
+                frame.render_widget(
+                    Paragraph::new("The safe default is Go back. No disk operation is performed.")
+                        .wrap(Wrap { trim: false }),
+                    hint,
+                );
+                "Up/Down: choose  Enter: confirm  Esc: go back"
             }
             View::Leaving { selected, offset } => {
                 let [message, choices, hint] = Layout::vertical([
@@ -242,7 +281,7 @@ impl Wizard {
             Constraint::Min(0),
             Constraint::Length(logo.lines().count() as u16),
             Constraint::Length(2),
-            Constraint::Length(5),
+            Constraint::Length(7),
             Constraint::Length(2),
             Constraint::Length(2),
             Constraint::Min(0),

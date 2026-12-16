@@ -1,4 +1,4 @@
-//! Read-only inspection shared by CLI and TUI; renderers never probe the host.
+//! Read-only inspection shared by the TUI and workflow functions; renderers never probe the host.
 use crate::{
     command::{CommandRunner, CommandSpec, capture_checked},
     deployment::DeploymentManifest,

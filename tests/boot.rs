@@ -599,13 +599,14 @@ mod generations {
 
 #[test]
 fn xfs_and_ext4_options_roundtrip_and_invalid_boot_geometry_fail_closed() {
-    use rustaller::host::args::{CliOutcome, parse_args};
-    for filesystem in ["xfs", "ext4"] {
-        let CliOutcome::Plan(plan) =
-            parse_args(["debian", "--filesystem", filesystem, "--boot-size-mib=1024"]).unwrap()
-        else {
-            panic!("plan")
-        };
+    for filesystem in [
+        rustaller::config::RootFilesystem::Xfs,
+        rustaller::config::RootFilesystem::Ext4,
+    ] {
+        let mut plan = rustaller::model::InstallPlan::new(rustaller::model::Target::Debian);
+        plan.system.root_filesystem = filesystem;
+        plan.system.boot_size_mib = Some(1024);
+        plan.validate().unwrap();
         let bytes = rustaller::codec::encode_plan(&plan).unwrap();
         let decoded = rustaller::codec::decode_plan(&bytes).unwrap();
         assert_eq!(decoded.system, plan.system);
@@ -614,13 +615,10 @@ fn xfs_and_ext4_options_roundtrip_and_invalid_boot_geometry_fail_closed() {
             rustaller::model::CURRENT_SCHEMA_VERSION
         );
     }
-    for args in [
-        vec!["debian", "--boot-size-mib=511"],
-        vec!["arch", "--boot-size-mib=4097"],
-        vec!["gentoo", "--filesystem=btrfs"],
-        vec!["alpine", "--filesystem=xfs", "--btrfs-compression=3"],
-    ] {
-        assert!(parse_args(args).is_err());
+    for size in [511, 4097] {
+        let mut plan = rustaller::model::InstallPlan::new(rustaller::model::Target::Arch);
+        plan.system.boot_size_mib = Some(size);
+        assert!(plan.validate().is_err());
     }
     assert!(
         rustaller::shared::storage::planned_partitions(BootMode::Bios, 1024 * 1024 * 1024, 512)

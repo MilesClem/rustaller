@@ -37,6 +37,7 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Page {
     Home,
+    Tools,
     Targets,
     Overview,
     Account,
@@ -59,6 +60,7 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Self::Home => "Home",
+            Self::Tools => "System tools",
             Self::Targets => "Choose a system",
             Self::Overview => "Installation and boot",
             Self::Account => "Account and SSH",
@@ -152,8 +154,16 @@ pub(super) enum View {
         scroll: usize,
     },
     ToolResult {
+        title: &'static str,
         message: String,
         scroll: usize,
+    },
+    Help {
+        scroll: usize,
+    },
+    ConfirmReset {
+        selected: usize,
+        offset: usize,
     },
     Leaving {
         selected: usize,
@@ -165,6 +175,8 @@ pub(super) enum Progress {
     Preflight(Box<InstallPlan>),
     Ready(Box<InstallPlan>),
     GenerateKey(KeygenOptions),
+    InspectHost,
+    Reset,
     Cancel,
 }
 pub(super) enum Action {
@@ -183,6 +195,9 @@ pub(super) enum Action {
     ToggleRouterAdvertisements,
     ResetTcp,
     GenerateKey,
+    InspectHost,
+    Reset,
+    Help,
     Review,
     Target(usize),
     DeleteKey(usize),
@@ -406,6 +421,14 @@ impl Wizard {
                 self.frames.last_mut().expect("keys").selected = index.min(len - 1);
             }
             Action::Review => self.review(),
+            Action::InspectHost => return Progress::InspectHost,
+            Action::Reset => {
+                self.view = View::ConfirmReset {
+                    selected: 1,
+                    offset: 0,
+                };
+            }
+            Action::Help => self.view = View::Help { scroll: 0 },
             Action::Quit => return Progress::Cancel,
         }
         Progress::Continue
@@ -648,12 +671,38 @@ impl Wizard {
                 }
             },
             View::ToolResult {
+                title,
                 message,
                 mut scroll,
             } => {
                 if !matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Left) {
                     scroll_text(key.code, &mut scroll);
-                    self.view = View::ToolResult { message, scroll };
+                    self.view = View::ToolResult {
+                        title,
+                        message,
+                        scroll,
+                    };
+                }
+            }
+            View::Help { mut scroll } => {
+                if !matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Left) {
+                    scroll_text(key.code, &mut scroll);
+                    self.view = View::Help { scroll };
+                }
+            }
+            View::ConfirmReset {
+                mut selected,
+                offset,
+            } => {
+                if navigate(key.code, &mut selected, 2) {
+                    self.view = View::ConfirmReset { selected, offset };
+                } else {
+                    match key.code {
+                        KeyCode::Esc | KeyCode::Left => {}
+                        KeyCode::Enter if selected == 0 => return Progress::Reset,
+                        KeyCode::Enter => {}
+                        _ => self.view = View::ConfirmReset { selected, offset },
+                    }
                 }
             }
             View::Leaving {
@@ -760,6 +809,14 @@ impl Wizard {
             scroll: 0,
         };
     }
+    pub fn tool_complete(&mut self, title: &'static str, result: Result<String, String>) {
+        let message = result.unwrap_or_else(|error| format!("Action failed: {error}"));
+        self.view = View::ToolResult {
+            title,
+            message: self.redact(message),
+            scroll: 0,
+        };
+    }
     pub fn keygen_complete(&mut self, result: Result<GeneratedKey, String>) {
         let message = match result {
             Ok(key) => {
@@ -772,7 +829,11 @@ impl Wizard {
             }
             Err(error) => format!("Key was not added: {}", clean(&error)),
         };
-        self.view = View::ToolResult { message, scroll: 0 };
+        self.view = View::ToolResult {
+            title: "System ssh-keygen result",
+            message,
+            scroll: 0,
+        };
     }
 }
 

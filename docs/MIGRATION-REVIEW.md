@@ -165,10 +165,10 @@ runlevels and native services. Systemd retains networkd/resolved and native unit
 | `xtask/src/dist.rs` | Release notes advertise FAT32 `/boot` |
 | `README.md`, `README.en.md` | Updated boot layout, kernels, Gentoo choices and limits |
 | `docs/ARCHITECTURE.md` | Ownership/lifecycle and official ISA methodology |
-| `docs/CONFIGURATION.md` | Schema, native hooks, manual dracut publication and capacity policy |
-| `docs/INSTALLATION.md` | Kernel/init matrix, layouts and Btrfs snapshot caveat |
-| `docs/SECURITY.md` | FAT publication limits, source binding and diagnostic boundary |
-| `docs/TESTING.md` | Current evidence and expanded, explicitly unrun VM matrix |
+| `docs/GUIDE.md#target-configuration-reference` | Schema, native hooks, manual dracut publication and capacity policy |
+| `docs/GUIDE.md` | Kernel/init matrix, layouts and Btrfs snapshot caveat |
+| `docs/GUIDE.md#security-and-trust-boundaries` | FAT publication limits, source binding and diagnostic boundary |
+| `docs/ARCHITECTURE.md#testing-and-acceptance` | Current evidence and expanded, explicitly unrun VM matrix |
 
 ## Validation and remaining limits
 
