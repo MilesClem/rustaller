@@ -109,7 +109,9 @@ fn attempt(
     let kernel_size = file_size(&mut kernel)?;
     let mut header = [0u8; KERNEL_HEADER_BYTES];
     read_exact(&mut kernel, &mut header)?;
-    let cmdline = config.cmdline().map_err(|_| Status::INVALID_PARAMETER)?;
+    let cmdline = config
+        .cmdline_for_entry(entry)
+        .map_err(|_| Status::INVALID_PARAMETER)?;
     verify_linux_kernel(&header, kernel_size, KernelMode::Efi, cmdline.len()).map_err(|e| {
         report(serial, e.message());
         Status::UNSUPPORTED

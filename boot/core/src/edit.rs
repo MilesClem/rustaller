@@ -99,6 +99,11 @@ fn publish(mut doc: DocumentMut, entries: &[Entry]) -> Result<String, Error> {
         if let Some(decor) = decor {
             *fields["initrds"].as_value_mut().expect("array").decor_mut() = decor;
         }
+        if let Some(extra) = &entry.extra_cmdline {
+            string_value(&mut fields["extra_cmdline"], extra);
+        } else {
+            fields.remove("extra_cmdline");
+        }
         section[&entry.name] = Item::Table(fields);
     }
     doc["entries"] = Item::Table(section);

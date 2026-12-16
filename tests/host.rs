@@ -340,11 +340,24 @@ mod handoff {
         };
         let confirmation =
             confirmation_for_plan(&mut rustaller::command::SystemRunner, plan, &manifest).unwrap();
+        let boot_plan = rustaller::host::boot_facts::BootPlan::new(
+            plan,
+            rustaller::host::boot_facts::BootFacts {
+                firmware: BootMode::Bios,
+                bios_vendor: "SeaBIOS".into(),
+                bios_version: "fixture".into(),
+                logical_sector_size: 512,
+                transport: rustaller::host::boot_facts::StorageTransport::VirtioBlk,
+                partition_table: "gpt".into(),
+            },
+        )
+        .unwrap();
         HostDeployment {
             manifest,
             confirmation,
             init: HostInit::Systemd,
             alpine: source,
+            boot_plan,
         }
     }
 

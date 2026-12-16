@@ -8,6 +8,7 @@ pub mod deployment;
 mod fsutil;
 pub mod host {
     pub mod boot;
+    pub mod boot_facts;
     pub mod disk;
     pub mod handoff;
     pub mod hostname;

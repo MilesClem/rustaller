@@ -230,6 +230,27 @@ Both loaders use the same maintained TOML parser and policy code. Limits are 32 
 
 The updater and both loaders check a 512 MiB limit for each kernel or initrd file and for the ordered initrd stream, including up to three padding bytes before each subsequent component. They check the kernel's declared command-line capacity, protected-mode and compressed-payload ranges, and decompression workspace. UEFI also checks the bounds of PE sections and the executable entry point, and requires the Linux LoadFile2 ABI. BIOS requires suitable nonoverlapping E820 ranges at runtime and uses a bounded FAT32 directory scan. UEFI depends on firmware `LoadImage`, protocol registration and sufficient memory for the staged initrd and the Linux stub's destination allocation.
 
+### Boot readiness and rescue
+
+`host::boot_facts` collects typed firmware, BIOS vendor/version, storage transport,
+logical-sector and partition-table facts before authorization. `BootPlan` turns
+those facts into a loader choice, boot capacity and rescue policy. BIOS installation
+rejects logical sectors other than 512 bytes; UEFI retains 512/4096-byte support.
+SeaBIOS with NVMe, PVSCSI or virtio-SCSI produces an explicit warning because the
+firmware option ROM has not been proven. The same checks run again in Live before
+the erasure boundary.
+
+Every newly published configuration contains a `rescue` entry that reuses the
+current kernel/initramfs and appends `single systemd.unit=rescue.target`. This asks
+systemd for its rescue target and OpenRC for single-user mode without duplicating
+payloads. Rescue shares the current module tree; it is a recovery entry, not a
+second installed system. Kernel panics after the irreversible Linux entry still
+require this manual menu selection.
+
+The BIOS loader reports its E820 map, usable memory, selected entry, kernel load
+address, initrd address and size over serial. Stage1 reports a numeric failure code
+for EDD, geometry, conventional-memory and stage-read failures.
+
 ### Kernel updates and recovery
 
 The distribution owns its normal kernel, initramfs and module tree. Apk/mkinitfs,
@@ -465,6 +486,9 @@ cargo xtask vm-acceptance install \
 ```
 
 On memory-constrained hosts, use `--memory-mib 1536` (default 3072).
+`--machine pc|q35` selects the firmware/PCI topology (default q35); NVMe requires
+q35. The internal `rustaller-worker` must sit next to the installer because the
+harness transfers it for typed-plan host inspection and installation.
 Use `--accel kvm` only after verifying nested KVM; the default remains TCG and
 there is no silent fallback. Both settings are recorded in `hardware.txt`.
 The source seed uses dhcpcd and the private SLIRP DHCP lease (normally

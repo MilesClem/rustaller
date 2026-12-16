@@ -1,4 +1,5 @@
 use crate::Result;
+use alloc::format;
 use core::{
     alloc::{GlobalAlloc, Layout},
     arch::{asm, global_asm},
@@ -125,6 +126,29 @@ pub fn allocate(
         Ok(best)
     }
 }
+pub fn report_map(map: &[Region], serial: bool) {
+    let mut usable = 0u64;
+    for (index, region) in map.iter().enumerate() {
+        let start = unsafe { ptr::read_unaligned(core::ptr::addr_of!(region.start)) };
+        let size = unsafe { ptr::read_unaligned(core::ptr::addr_of!(region.size)) };
+        let kind = unsafe { ptr::read_unaligned(core::ptr::addr_of!(region.kind)) };
+        if kind == 1 {
+            usable = usable.saturating_add(size);
+        }
+        message(
+            &format!(
+                "E820[{}] {:016x} {:016x} type={}\r\n",
+                index, start, size, kind
+            ),
+            serial,
+        );
+    }
+    message(
+        &format!("E820 usable: {} MiB\r\n", usable / 1048576),
+        serial,
+    );
+}
+
 pub unsafe fn ram<'a>(start: u32, len: u32) -> &'a mut [u8] {
     // Caller has reserved this nonoverlapping physical range under identity
     // mapping, or owns it through the explicit low-memory map in entry.S.

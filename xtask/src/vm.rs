@@ -18,7 +18,8 @@ use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
 use rustaller::model::{InstallPlan, Target};
 use rustaller::postinstall::required_kernel;
 
-const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|admin|alternating (default alternating)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
+const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)
+  --machine MODE      pc|q35 (default q35)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|admin|alternating (default alternating)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Firmware {
@@ -162,7 +163,7 @@ impl DiskBus {
             _ => "/dev/sda",
         }
     }
-    fn attach(self, command: &mut Command, serial: &str) {
+    fn attach(self, command: &mut Command, serial: &str, machine: &str) -> Result<(), String> {
         let model = match self {
             Self::VirtioBlk => "virtio-blk-pci",
             Self::VirtioScsi => {
@@ -173,12 +174,17 @@ impl DiskBus {
                 command.args(["-device", "pvscsi,id=storage"]);
                 "scsi-hd,bus=storage.0"
             }
+            Self::Sata if machine == "q35" => {
+                command.args(["-device", "ich9-ahci,id=ahci"]);
+                "ide-hd,bus=ahci.0"
+            }
             Self::Sata => "ide-hd,bus=ide.0",
             Self::Nvme => "nvme",
         };
         command
             .arg("-device")
             .arg(format!("{model},drive=system,serial={serial}"));
+        Ok(())
     }
 }
 struct Options {
@@ -202,6 +208,7 @@ impl Options {
                     | "--memory-mib"
                     | "--output"
                     | "--firmware"
+                    | "--machine"
                     | "--timeout"
                     | "--iso"
                     | "--sha256"
@@ -353,6 +360,7 @@ struct Tools {
     root: PathBuf,
     accel: String,
     memory_mib: String,
+    machine: String,
 }
 impl Tools {
     fn program(&self, name: &str) -> Command {
@@ -369,7 +377,7 @@ impl Tools {
             "-no-user-config",
             "-nodefaults",
             "-machine",
-            "q35",
+            &self.machine,
             "-accel",
             if self.accel == "kvm" {
                 "kvm"
@@ -428,6 +436,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         root: options.path("--tools")?,
         accel: accel.to_owned(),
         memory_mib: memory_mib.to_string(),
+        machine: options
+            .values
+            .get("--machine")
+            .map(String::as_str)
+            .unwrap_or("q35")
+            .to_owned(),
     };
     let output = options.path("--output")?;
     private_directory(&output)?;
@@ -661,6 +675,14 @@ fn install_matrix(
     };
     let filesystems = options.filesystems()?;
     let bus = options.disk_bus()?;
+    if !matches!(tools.machine.as_str(), "pc" | "q35") {
+        return Err("machine must be pc or q35".into());
+    }
+    if tools.machine == "pc" && bus == DiskBus::Nvme {
+        return Err(
+            "the pc machine has no PCIe root port for the NVMe acceptance device; use q35".into(),
+        );
+    }
     let mut cases = Vec::new();
     for target in targets {
         for &filesystem in &filesystems {
@@ -854,9 +876,10 @@ fn install_case(
     write_private(
         &case.join("hardware.txt"),
         format!(
-            "accelerator={}\nmemory_mib={}\nvcpus=2\nmachine=q35\nfirmware={}\ndisk_bus={bus:?}\n",
+            "accelerator={}\nmemory_mib={}\nvcpus=2\nmachine={}\nfirmware={}\ndisk_bus={bus:?}\n",
             tools.accel,
             tools.memory_mib,
+            tools.machine,
             mode.label()
         )
         .as_bytes(),
@@ -1782,7 +1805,8 @@ fn start_disk_guest(
     bus.attach(
         &mut command,
         &format!("rustaller-{target}-{}", firmware.label()),
-    );
+        &tools.machine,
+    )?;
     command.arg("-drive").arg(format!(
         "file={},format=raw,if=ide,index=2,media=cdrom,readonly=on",
         seed.display()
@@ -2458,6 +2482,7 @@ mod tests {
                 root: "/unused".into(),
                 accel: accel.into(),
                 memory_mib: "1536".into(),
+                machine: "q35".into(),
             };
             let command = tools.qemu();
             let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
@@ -2549,7 +2574,7 @@ mod tests {
             let bus = options.disk_bus().unwrap();
             assert_eq!(bus.device(), device);
             let mut command = Command::new("unused-qemu");
-            bus.attach(&mut command, "test-serial");
+            bus.attach(&mut command, "test-serial", "q35").unwrap();
             let args = command
                 .get_args()
                 .map(|s| s.to_str().unwrap())

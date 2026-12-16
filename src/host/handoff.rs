@@ -34,6 +34,7 @@ pub struct HostDeployment {
     pub confirmation: String,
     pub init: HostInit,
     pub alpine: sources::AlpineNetboot,
+    pub boot_plan: super::boot_facts::BootPlan,
 }
 
 pub struct PreparedHandoff {
@@ -240,6 +241,10 @@ pub fn discover<R: CommandRunner>(
         )
     })?;
     resources::validate_storage(plan, boot_mode, identity.size_bytes, None)?;
+    let boot_facts = super::boot_facts::BootFacts::collect(runner, Path::new("/"), &identity)
+        .map_err(HandoffError::Invalid)?;
+    let boot_plan =
+        super::boot_facts::BootPlan::new(plan, boot_facts).map_err(HandoffError::Invalid)?;
     let network = network_for_plan(runner, plan)?;
     let alpine =
         sources::parse_alpine_netboot(&fetch_text(runner, sources::ALPINE_RELEASES_URL)?, "x86_64")
@@ -293,6 +298,7 @@ pub fn discover<R: CommandRunner>(
         confirmation,
         init,
         alpine,
+        boot_plan,
     })
 }
 

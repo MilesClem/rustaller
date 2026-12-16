@@ -58,6 +58,7 @@ pub fn boot(count: u32) -> Result<()> {
     let map = machine::map(count)?;
     let heap = machine::allocate(map, HEAP, 4096, BIOS_PROTECTED_BASE, BIOS_LOAD_LIMIT, &[])?;
     machine::init_heap(heap, HEAP);
+    machine::report_map(map, true);
     // Stage 1 is still resident at 0x7c00. Its installer patches these
     // unaligned u64 fields only after validating the actual partition table.
     let mut fat = Fat::open(
@@ -100,7 +101,9 @@ fn attempt(
     let kernel = fat.file(&entry.kernel)?;
     let mut header = [0u8; KERNEL_HEADER_BYTES];
     fat.bytes(kernel, 0, &mut header)?;
-    let cmd = cfg.cmdline().map_err(|_| "invalid command line")?;
+    let cmd = cfg
+        .cmdline_for_entry(entry)
+        .map_err(|_| "invalid command line")?;
     let linux = verify_linux_kernel(&header, kernel.size.into(), KernelMode::Bios, cmd.len())
         .map_err(|e| e.message())?;
     let mut files = vec![];
@@ -187,6 +190,13 @@ fn attempt(
     line[..cmd.len()].copy_from_slice(cmd.as_bytes());
     line[cmd.len()] = 0;
     machine::message("Starting Linux\r\n", cfg.boot.serial);
+    machine::message(
+        &format!(
+            "Kernel load={:08x} initrd={:08x} bytes={}\r\n",
+            dest, rd, total
+        ),
+        true,
+    );
     // Protected-mode entry requires paging off, interrupts disabled, flat
     // GDT selectors 0x10/0x18 and ESI pointing at the zero page.
     unsafe { machine::enter_linux(dest) }
