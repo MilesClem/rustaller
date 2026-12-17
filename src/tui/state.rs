@@ -212,6 +212,7 @@ pub(super) struct Wizard {
     pub report: Option<rustaller::host::inspect::PreflightReport>,
     pub choice: usize,
     pub drafts: Vec<Rc<Draft>>,
+    pub source_keys: Vec<TextValue>,
     pub frames: Vec<MenuFrame>,
     pub view: View,
     pub error: String,
@@ -229,6 +230,19 @@ impl Wizard {
             return None;
         }
         Some((disk, boot, root))
+    }
+    pub fn prefill_existing_keys(&mut self, root: &std::path::Path) -> Result<(), String> {
+        let keys = ssh_keygen::read_existing_public_keys(root).map_err(|error| {
+            format!("Cannot read the source root account's SSH public keys: {error}")
+        })?;
+        self.source_keys = keys.iter().cloned().map(TextValue::new).collect();
+        for draft in &mut self.drafts {
+            let draft = Rc::make_mut(draft);
+            if draft.keys.is_empty() {
+                draft.keys = self.source_keys.clone();
+            }
+        }
+        Ok(())
     }
     pub fn prefill_hostnames(&mut self, root: &std::path::Path) {
         for (index, target) in [Target::Alpine, Target::Debian, Target::Arch, Target::Gentoo]
@@ -260,6 +274,7 @@ impl Wizard {
             report: None,
             choice: 0,
             drafts,
+            source_keys: Vec::new(),
             frames: vec![MenuFrame {
                 page: Page::Home,
                 selected: 0,

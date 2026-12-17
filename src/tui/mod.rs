@@ -50,6 +50,9 @@ pub fn run(
         std::path::Path::new("/"),
     );
     wizard.prefill_hostnames(std::path::Path::new("/"));
+    if let Err(error) = wizard.prefill_existing_keys(std::path::Path::new("/")) {
+        wizard.error = error;
+    }
     loop {
         terminal
             .draw(|frame| wizard.render(frame))

@@ -43,7 +43,7 @@ sudo ./rustaller-x86_64-linux-musl
 A first run follows the same deliberate sequence every time:
 
 1. **Install a system**: choose the target distribution.
-2. **Account and SSH**: select an administrator and add at least one SSH public key.
+2. **Account and SSH**: select an administrator; if no key is supplied, the source root account's `authorized_keys` is used.
 3. Configure disk, networking, DNS, swap and optional settings.
 4. **Review installation**: inspect the complete plan.
 5. Run read-only preflight and enter the token bound to the selected disk.
