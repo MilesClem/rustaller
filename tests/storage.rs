@@ -27,6 +27,26 @@ mod live_storage {
     }
 
     #[test]
+    fn xfs_format_disables_features_unsupported_by_older_target_kernels() {
+        let layout = layout(Target::Debian, BootMode::Bios, 40_000_000_000, "vda");
+        let mut runner =
+            MockRunner::new((0..40).map(|_| CommandOutput::new(Some(0), vec![], vec![])));
+        create_partitions(&mut runner, &layout, &Default::default()).unwrap();
+        let format = runner
+            .calls()
+            .iter()
+            .find(|c| c.program == "mkfs.xfs")
+            .unwrap();
+        assert!(
+            format
+                .args
+                .iter()
+                .any(|arg| arg == "reflink=0,bigtime=0,inobtcount=0,metadir=0")
+        );
+        assert!(format.args.iter().any(|arg| arg == "nrext64=0"));
+    }
+
+    #[test]
     fn readonly_unknown_and_bios_4kn_volumes_fail_before_any_mutation() {
         use rustaller::shared::storage::validate_disk_geometry;
         for (mode, output, accepted) in [

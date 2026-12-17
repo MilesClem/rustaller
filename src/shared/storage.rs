@@ -545,7 +545,7 @@ pub fn create_partitions<R: CommandRunner>(
                     "-f",
                     "-K",
                     "-m",
-                    "reflink=0,bigtime=0,inobtcount=0",
+                    "reflink=0,bigtime=0,inobtcount=0,metadir=0",
                     "-i",
                     "nrext64=0",
                     &root,
