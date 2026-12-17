@@ -513,7 +513,10 @@ preflight floors. Runtime activation still requires [acceptance](ARCHITECTURE.md
 
 ### Storage and kernel updates
 
-The root filesystem selector offers XFS/ext4. The FAT boot size field
+The root filesystem selector offers XFS/ext4. XFS is formatted with conservative
+features: reflink, bigtime, inode counters, metadata directories and 64-bit extent
+counters added by newer xfsprogs releases are disabled so older target kernels can
+mount the root filesystem. The FAT boot size field
 sets FAT32 size (512–4096 MiB, default 512) at `/boot`. Explicit partition roles
 determine device numbering, mount paths and UUID fstab bindings. ext4 fsck pass
 is 1, XFS uses 0, and FAT uses 2. BIOS/UEFI layouts are described in
