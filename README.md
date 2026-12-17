@@ -1,6 +1,5 @@
 # Rustaller
 
-**在真实的磁盘上，从容完成一次系统重生。**
 
 Rustaller 是一款面向 Linux amd64 的 TUI 系统重装工具，源自
 [bin456789/reinstall](https://github.com/bin456789/reinstall)，以 Rust 编写，遵循
@@ -44,9 +43,6 @@ sudo ./rustaller-x86_64-linux-musl
 4. **Review installation**：核对完整计划。
 5. 运行只读预检，输入与目标磁盘绑定的确认令牌。
 6. 程序进入 Alpine Live 完成安装，成功后重启一次。
-
-默认账户 `admin` 仅允许公钥登录，并拥有免密码 sudo；root 直连默认关闭，
-如需启用须明确选择。私钥不会进入安装计划，也不会被复制到新系统。
 
 ## 设计要点
 
