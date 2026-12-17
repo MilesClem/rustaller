@@ -30,6 +30,10 @@ enum Firmware {
 const VM_IPV6_ADDRESS: &str = "fd42:5253:544c:1::15/64";
 const VM_IPV6_GATEWAY: &str = "fd42:5253:544c:1::2";
 const VM_IPV6_PREFIX: &str = "fd42:5253:544c:1::/64";
+const VM_MAC: &str = "52:54:00:12:34:56";
+const VM_IPV4_ADDRESS: &str = "10.0.2.15/24";
+const VM_IPV4_GATEWAY: &str = "10.0.2.2";
+const VM_DNS_SERVER: &str = "10.0.2.3";
 const EXTERNAL_IPV6_HOST: &str = "www.debian.org";
 const VM_TRANSPORT_CA: &str = "/var/tmp/rustaller-vm/transport-ca.pem";
 const VM_TRANSPORT_PATH: &str = "/run/rustaller-vm/transport";
@@ -664,7 +668,7 @@ fn install_matrix(
     let key = options.path("--key")?;
     regular(&key)?;
     let public_path = options.path("--public-key")?;
-    let public = public_key(&public_path)?;
+    let ssh_public_key = public_key(&public_path)?;
     let targets = match options.value("--target")? {
         "all" => vec![Target::Alpine, Target::Debian, Target::Arch, Target::Gentoo],
         "alpine" => vec![Target::Alpine],
@@ -768,8 +772,7 @@ fn install_matrix(
             &probe,
             &key,
             &unauthorized.0,
-            &public_path,
-            &public,
+            &ssh_public_key,
             &transport,
             &relay,
             target,
@@ -818,6 +821,19 @@ fn install_matrix(
     }
 }
 
+fn vm_explicit_network(ipv6: Ipv6Acceptance) -> ExplicitNetwork {
+    ExplicitNetwork {
+        mac: VM_MAC.into(),
+        ipv4_address: Some(VM_IPV4_ADDRESS.into()),
+        ipv4_gateway: Some(VM_IPV4_GATEWAY.into()),
+        ipv6_address: (ipv6 != Ipv6Acceptance::Off).then(|| VM_IPV6_ADDRESS.into()),
+        ipv6_gateway: (ipv6 != Ipv6Acceptance::Off).then(|| VM_IPV6_GATEWAY.into()),
+        dhcp4: false,
+        dhcp6: false,
+        accept_ra: false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn install_case(
     tools: &Tools,
@@ -827,8 +843,7 @@ fn install_case(
     probe: &Path,
     key: &Path,
     unauthorized_key: &Path,
-    public_path: &Path,
-    public: &str,
+    ssh_public_key: &str,
     transport: &Transport,
     relay: &Relay,
     target: Target,
@@ -850,9 +865,9 @@ fn install_case(
     let init = target
         .init_system()
         .ok_or("acceptance target has no init policy")?;
-    let target_label = target.to_string().to_ascii_lowercase();
-    let target_label = target_label.as_str();
-    let seed = create_seed(tools, case, public, transport, relay)?;
+    let target_id = target.to_string().to_ascii_lowercase();
+    let target_id = target_id.as_str();
+    let seed = create_seed(tools, case, ssh_public_key, transport, relay)?;
     let disk = create_overlay(tools, base, case)?;
     let large_disk = disk_size_gib
         .map(|v| {
@@ -892,7 +907,7 @@ fn install_case(
         mode,
         port,
         target_ssh,
-        target_label,
+        target_id,
         bus,
         ipv6 != Ipv6Acceptance::Off,
     )?;
@@ -950,11 +965,6 @@ fn install_case(
         "/var/tmp/rustaller-vm/rustaller",
         &case.join("copy-installer.log"),
     )?;
-    source.copy(
-        public_path,
-        "/run/rustaller-vm/client.pub",
-        &case.join("copy-public.log"),
-    )?;
     source.checked(
         &["chmod", "700", "/var/tmp/rustaller-vm/rustaller"],
         &case.join("source-chmod.log"),
@@ -964,37 +974,18 @@ fn install_case(
     plan.target_disk = Some(bus.device().to_owned());
     plan.username = Some(account.to_owned());
     plan.ssh_port = Some(target_guest_port);
-    plan.ssh_keys = vec![public.trim().to_owned()];
-    plan.post_install.hostname = Some(format!("rustaller-{target_label}"));
+    plan.ssh_keys = vec![ssh_public_key.trim().to_owned()];
+    plan.post_install.hostname = Some(format!("rustaller-{target_id}"));
     plan.post_install.timezone = Some("Etc/UTC".into());
     plan.system.dns.mode = DnsMode::Static;
-    plan.system.dns.servers = vec!["10.0.2.3".parse().unwrap()];
+    plan.system.dns.servers = vec![VM_DNS_SERVER.parse().unwrap()];
     plan.system.root_filesystem = match filesystem {
         "xfs" => RootFilesystem::Xfs,
         "ext4" => RootFilesystem::Ext4,
         _ => return Err("unsupported acceptance filesystem".into()),
     };
-    plan.system.explicit_network = Some(ExplicitNetwork {
-        mac: "52:54:00:12:34:56".into(),
-        ipv4_address: Some("10.0.2.15/24".into()),
-        ipv4_gateway: Some("10.0.2.2".into()),
-        ipv6_address: None,
-        ipv6_gateway: None,
-        dhcp4: false,
-        dhcp6: false,
-        accept_ra: false,
-    });
+    plan.system.explicit_network = Some(vm_explicit_network(ipv6));
     if ipv6 != Ipv6Acceptance::Off {
-        plan.system.explicit_network = Some(ExplicitNetwork {
-            mac: "52:54:00:12:34:56".into(),
-            ipv4_address: Some("10.0.2.15/24".into()),
-            ipv4_gateway: Some("10.0.2.2".into()),
-            ipv6_address: Some(VM_IPV6_ADDRESS.into()),
-            ipv6_gateway: Some(VM_IPV6_GATEWAY.into()),
-            dhcp4: false,
-            dhcp6: false,
-            accept_ra: false,
-        });
         plan.system.network.ipv6 = Ipv6Policy::Enable;
         plan.system.with_tools = true;
     }
@@ -1031,7 +1022,7 @@ fn install_case(
         "/run/rustaller-vm/install.plan",
     ];
     source.checked(
-        &["sh", "-c", "uname -a; lsblk -o NAME,TYPE,SIZE,SERIAL,FSTYPE,MOUNTPOINTS; ip -brief address; ip route; cat /etc/resolv.conf; dhcpcd -4 --dumplease eth0 || true; free -m"],
+        &["sh", "-c", "iface=$(ls /sys/class/net | grep -v lo | head -1); uname -a; lsblk -o NAME,TYPE,SIZE,SERIAL,FSTYPE,MOUNTPOINTS; ip -brief address; ip route; cat /etc/resolv.conf; dhcpcd -4 --dumplease \"$iface\" || true; free -m"],
         &case.join("source-state.log"),
         Duration::from_secs(30),
     )?;
@@ -1105,7 +1096,7 @@ fn install_case(
     };
     let mut last_live_log = Instant::now();
     let mut live_authenticated = false;
-    let expected = format!("rustaller-{target_label}");
+    let expected_hostname = format!("rustaller-{target_id}");
     let mut ready = false;
     while Instant::now() < deadline {
         if guest.child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -1157,7 +1148,7 @@ fn install_case(
                 Duration::from_secs(10),
             )
             && result.success
-            && String::from_utf8_lossy(&result.stdout).trim() == expected
+            && String::from_utf8_lossy(&result.stdout).trim() == expected_hostname
         {
             ready = true;
             break;
@@ -1250,7 +1241,7 @@ fn install_case(
     destination.checked_root(
         &[
             "/var/tmp/rustaller-vm/probe",
-            target_label,
+            target_id,
             mode.label(),
             filesystem,
             kernel,
@@ -1300,7 +1291,7 @@ fn install_case(
         destination.checked_root(
             &[
                 "/var/tmp/rustaller-vm/probe",
-                target_label,
+                target_id,
                 mode.label(),
                 filesystem,
                 kernel,
@@ -1347,7 +1338,7 @@ fn install_case(
             "Static dual stack, AAAA and direct external IPv6 TCP/TLS: PASS\nForwarded IPv6 SSH: PASS"
         }
     };
-    write_private(&case.join("accepted.txt"),format!("target={target}\nkernel_package={kernel}\ninit={init}\naccount={account}\nssh_port={target_guest_port}\nkernel_update_requested={kernel_update}\nfirmware={}\nraw_qmp_resets_after_dispatch={resets}\nos_requested_final_reboots=1\nKey-only Live and target SSH, invalid source keys, native package manager, kernel, hostname, {filesystem}/UUID fstab, rustaller-boot artifacts, DNS lookup, IPv4 route and swap: PASS\n{ipv6_result}\n",mode.label()).as_bytes())?;
+    write_private(&case.join("accepted.txt"),format!("target={target}\nkernel_package={kernel}\ninit={init}\naccount={account}\nssh_port={target_guest_port}\nkernel_update_requested={kernel_update}\nfirmware={}\nraw_qmp_resets_after_dispatch={resets}\nos_requested_final_reboots=1\nKey-only Live and target SSH, plan key validation, native package manager, kernel, hostname, {filesystem}/UUID fstab, rustaller-boot artifacts, DNS lookup, IPv4 route and swap: PASS\n{ipv6_result}\n",mode.label()).as_bytes())?;
     guest.stop();
     Ok(())
 }
@@ -1644,7 +1635,7 @@ impl Relay {
     }
     fn guest_url(&self) -> Option<String> {
         self.port
-            .map(|port| format!("http://{}10.0.2.2:{port}", self.userinfo))
+            .map(|port| format!("http://{}{VM_IPV4_GATEWAY}:{port}", self.userinfo))
     }
 }
 impl Drop for Relay {
@@ -2611,6 +2602,19 @@ mod tests {
         }
         options.values.insert("--filesystem".into(), "btrfs".into());
         assert!(options.filesystems().is_err());
+    }
+
+    #[test]
+    fn vm_network_is_deterministic_and_ipv6_is_opt_in() {
+        let ipv4 = vm_explicit_network(Ipv6Acceptance::Off);
+        assert_eq!(ipv4.mac, VM_MAC);
+        assert_eq!(ipv4.ipv4_address.as_deref(), Some(VM_IPV4_ADDRESS));
+        assert!(ipv4.ipv6_address.is_none());
+        assert!(!ipv4.dhcp4 && !ipv4.dhcp6 && !ipv4.accept_ra);
+
+        let dual_stack = vm_explicit_network(Ipv6Acceptance::Local);
+        assert_eq!(dual_stack.ipv6_address.as_deref(), Some(VM_IPV6_ADDRESS));
+        assert_eq!(dual_stack.ipv6_gateway.as_deref(), Some(VM_IPV6_GATEWAY));
     }
 
     #[test]

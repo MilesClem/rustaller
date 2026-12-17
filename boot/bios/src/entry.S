@@ -94,6 +94,41 @@ protected:
 hang: cli
     hlt
     jmp hang
+# cdecl memory routines used by the freestanding Rust stage2. The ABI
+# requires ESI/EDI to be preserved and the direction flag to be clear on return.
+.global rustaller_memcpy
+rustaller_memcpy:
+    push %esi
+    push %edi
+    mov 12(%esp),%edi
+    mov 16(%esp),%esi
+    mov 20(%esp),%ecx
+    cld
+    rep movsb
+    mov 12(%esp),%eax
+    pop %edi
+    pop %esi
+    ret
+.global rustaller_memcmp
+rustaller_memcmp:
+    push %esi
+    push %edi
+    mov 12(%esp),%esi
+    mov 16(%esp),%edi
+    mov 20(%esp),%ecx
+    xor %eax,%eax
+    test %ecx,%ecx
+    jz memcmp_done
+    cld
+    repe cmpsb
+    je memcmp_done
+    movzbl -1(%esi),%eax
+    movzbl -1(%edi),%ecx
+    sub %ecx,%eax
+memcmp_done:
+    pop %edi
+    pop %esi
+    ret
 # cdecl. Each INT13 call is synchronous, uses the same fixed DAP/bounce area,
 # and is invoked only by the single boot processor with interrupts disabled.
 .global read_sectors

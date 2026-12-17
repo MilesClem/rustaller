@@ -17,10 +17,11 @@ use crate::worker::live::{LivePreflightError, ValidatedLivePlan, validate_live_p
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InstallOutcome {
@@ -286,10 +287,8 @@ pub fn run_from_files<R: CommandRunner>(
         if let Err(restart_error) = run_checked(runner, &mdev) {
             eprintln!("rustaller-worker: cannot restore Live device events: {restart_error}");
         }
-        if mount_attempted {
-            if let Err(error) = terminate_target_processes(root) {
-                eprintln!("rustaller-worker: cannot stop target processes: {error}");
-            }
+        if mount_attempted && let Err(error) = stop_target_processes(root) {
+            eprintln!("rustaller-worker: cannot stop target processes: {error}");
         }
         if mount_attempted && let Err(unmount_error) = unmount_target(runner, root) {
             eprintln!("rustaller-worker: target cleanup failed: {unmount_error}");
@@ -305,7 +304,7 @@ pub fn run_from_files<R: CommandRunner>(
         }
         return Err(error);
     }
-    terminate_target_processes(root)?;
+    stop_target_processes(root)?;
     unmount_target(runner, root)?;
     let mut finishing = CancellableRunner::new(runner, signal_cancellation);
     checked(&mut finishing, "sync", [] as [&str; 0], "live-final-sync")?;
@@ -743,8 +742,9 @@ fn mount_pseudo<R: CommandRunner>(runner: &mut R, root: &Path) -> Result<(), Liv
     )?;
     Ok(())
 }
-fn terminate_target_processes(root: &Path) -> Result<(), LiveInstallError> {
+fn stop_target_processes(root: &Path) -> Result<(), LiveInstallError> {
     let own_pid = i32::try_from(std::process::id()).unwrap_or(i32::MAX);
+    let deadline = Instant::now() + Duration::from_secs(5);
     for entry in fs::read_dir("/proc")? {
         let entry = entry?;
         let Some(pid) = entry
@@ -755,29 +755,84 @@ fn terminate_target_processes(root: &Path) -> Result<(), LiveInstallError> {
         else {
             continue;
         };
-        let process = entry.path();
-        let Ok(process_root) = fs::read_link(process.join("root")) else {
+        let Some(process) = open_pidfd(pid)? else {
             continue;
         };
-        let process_cwd = fs::read_link(process.join("cwd")).ok();
-        if !target_process_path(&process_root, root)
-            && !process_cwd.is_some_and(|cwd| target_process_path(&cwd, root))
+        let process_root = match fs::read_link(entry.path().join("root")) {
+            Ok(path) => path,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let process_cwd = fs::read_link(entry.path().join("cwd")).ok();
+        if !path_is_within_target(&process_root, root)
+            && !process_cwd.is_some_and(|cwd| path_is_within_target(&cwd, root))
         {
             continue;
         }
-        // SAFETY: the PID came from this process's /proc and still resolved to
-        // the target root or working directory immediately before the signal.
-        if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+        // Signal the pidfd rather than the numeric PID so a concurrent exit and
+        // PID reuse cannot redirect the signal to an unrelated Live process.
+        if unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                process.as_raw_fd(),
+                libc::SIGKILL,
+                0,
+                0,
+            )
+        } != 0
+        {
             let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::NotFound {
+            if error.kind() != io::ErrorKind::NotFound {
                 return Err(error.into());
             }
         }
+        wait_for_pidfd_exit(&process, deadline)?;
     }
     Ok(())
 }
 
-fn target_process_path(path: &Path, root: &Path) -> bool {
+fn open_pidfd(pid: i32) -> Result<Option<OwnedFd>, LiveInstallError> {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        let error = std::io::Error::last_os_error();
+        return match error.kind() {
+            io::ErrorKind::NotFound => Ok(None),
+            _ => Err(error.into()),
+        };
+    }
+    // SAFETY: pidfd_open returned a new valid file descriptor on success.
+    Ok(Some(unsafe { OwnedFd::from_raw_fd(fd as i32) }))
+}
+
+fn wait_for_pidfd_exit(process: &OwnedFd, deadline: Instant) -> Result<(), LiveInstallError> {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LiveInstallError::Invalid(
+                "target process did not exit before unmount",
+            ));
+        }
+        let mut pollfd = libc::pollfd {
+            fd: process.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let timeout = remaining.as_millis().min(libc::c_int::MAX as u128) as libc::c_int;
+        // SAFETY: pollfd lives for the duration of poll and the pidfd is owned.
+        let ready = unsafe { libc::poll(&mut pollfd, 1, timeout) };
+        if ready > 0 {
+            return Ok(());
+        }
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error.into());
+            }
+        }
+    }
+}
+
+fn path_is_within_target(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)
 }
 
@@ -912,10 +967,10 @@ mod tests {
     #[test]
     fn target_process_cleanup_matches_only_the_target_tree() {
         let root = Path::new("/os");
-        assert!(target_process_path(Path::new("/os"), root));
-        assert!(target_process_path(Path::new("/os/dev/null"), root));
-        assert!(!target_process_path(Path::new("/"), root));
-        assert!(!target_process_path(Path::new("/os-other/process"), root));
+        assert!(path_is_within_target(Path::new("/os"), root));
+        assert!(path_is_within_target(Path::new("/os/dev/null"), root));
+        assert!(!path_is_within_target(Path::new("/"), root));
+        assert!(!path_is_within_target(Path::new("/os-other/process"), root));
     }
 
     #[test]
