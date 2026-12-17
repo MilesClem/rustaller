@@ -187,11 +187,21 @@ pub(super) fn configure_arch<R: CommandRunner>(
     plan: &ValidatedLivePlan,
 ) -> Result<(), RollingError> {
     validate_route(root, plan, Target::Arch)?;
-    let server = super::cachyos::configured_server_target(root)
-        .map_err(|_| RollingError::InvalidInput("authenticated CachyOS repository policy"))?;
     write_target(root, "etc/locale.gen", b"en_US.UTF-8 UTF-8\n")?;
     write_target(root, "etc/locale.conf", b"LANG=C.UTF-8\n")?;
     chroot_checked(runner, root, ["locale-gen"], "arch-target-locale")?;
+    // Bootstrap CachyOS's pacman from the baseline x86_64 repository before
+    // enabling optimized package architectures.
+    chroot_checked(
+        runner,
+        root,
+        ["pacman", "-Syu", "--noconfirm", "pacman"],
+        "arch-bootstrap-cachyos-pacman",
+    )?;
+    super::cachyos::activate_repositories(root)
+        .map_err(|_| RollingError::InvalidInput("authenticated CachyOS repository policy"))?;
+    let server = super::cachyos::configured_server_target(root)
+        .map_err(|_| RollingError::InvalidInput("authenticated CachyOS repository policy"))?;
     let configuration = packages::configuration_for_plan(plan.plan(), Target::Arch)?;
     let mut args = vec!["pacman", "-Syu", "--noconfirm", &server, "mkinitcpio"];
     args.extend(configuration.extra_packages);
@@ -691,30 +701,33 @@ mod tests {
         }));
     }
     #[test]
-    fn arch_kernel_phase_has_one_full_transaction_and_no_fallback() {
+    fn arch_kernel_phase_bootstraps_pacman_before_one_full_kernel_transaction() {
         let scratch = Scratch::new();
         let root = scratch.0.join("root");
-        let config = super::super::cachyos::repository_config(
-            &arch_configuration(false).unwrap(),
-            crate::host::inspect::cpu::IsaLevel::V1,
-        )
-        .unwrap();
+        let config =
+            super::super::cachyos::baseline_repository_config(&arch_configuration(false).unwrap())
+                .unwrap();
         write_target(&root, "etc/pacman.conf", config.as_bytes()).unwrap();
         let mut runner = MockRunner::new([
+            CommandOutput::new(Some(0), vec![], vec![]),
             CommandOutput::new(Some(0), vec![], vec![]),
             CommandOutput::new(Some(1), vec![], vec![]),
         ]);
         assert!(configure_arch(&mut runner, &root, &arch_plan()).is_err());
-        assert_eq!(runner.calls().len(), 2);
+        assert_eq!(runner.calls().len(), 3);
         assert_eq!(
             runner.calls()[1].args[1..],
-            [
-                "pacman",
-                "-Syu",
-                "--noconfirm",
-                "cachyos/linux-cachyos-server",
-                "mkinitcpio"
-            ]
+            ["pacman", "-Syu", "--noconfirm", "pacman"]
+        );
+        assert_eq!(
+            runner.calls()[2].args[1..4],
+            ["pacman", "-Syu", "--noconfirm"]
+        );
+        assert!(
+            runner.calls()[2]
+                .args
+                .iter()
+                .any(|arg| arg.to_string_lossy().ends_with("linux-cachyos-server"))
         );
     }
     #[test]

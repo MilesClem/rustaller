@@ -414,6 +414,10 @@ mod cachyos {
             assert!(config.contains(&format!(
                 "[cachyos]\nSigLevel = Required\nServer = {BASELINE_REPOSITORY}"
             )));
+            assert_eq!(
+                config.contains("Architecture = auto"),
+                matches!(isa, IsaLevel::V3 | IsaLevel::V4)
+            );
             assert!(!config.contains("znver"));
             for (level, tier) in [(IsaLevel::V3, "v3"), (IsaLevel::V4, "v4")] {
                 for repository in [
@@ -427,6 +431,18 @@ mod cachyos {
             }
             assert!(cachyos::repository_config(&config, isa).is_err());
         }
+    }
+
+    #[test]
+    fn baseline_repository_bootstraps_pacman_without_optimized_architectures() {
+        let config = cachyos::baseline_repository_config(BASE).unwrap();
+        assert!(config.contains("Architecture = x86_64\n"));
+        assert!(!config.contains("x86_64_v3"));
+        assert!(!config.contains("x86_64_v4"));
+        assert!(config.contains(&format!(
+            "[cachyos]\nSigLevel = Required\nServer = {BASELINE_REPOSITORY}"
+        )));
+        assert!(cachyos::baseline_repository_config(&config).is_err());
     }
 
     #[test]
