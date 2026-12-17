@@ -1,4 +1,4 @@
-use rustaller::codec::{decode_plan, encode_plan};
+use rustaller::codec::{PlanCodecError, decode_plan, encode_plan};
 use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
 use rustaller::model::{InstallPlan, PlanError, Target, validate_host_arch};
 
@@ -23,6 +23,18 @@ fn plans_roundtrip_for_every_target_and_reject_incompatible_schemas() {
         let mut bytes = b"RINSTALL\0".to_vec();
         bytes.extend_from_slice(&schema.to_le_bytes());
         assert!(decode_plan(&bytes).is_err());
+    }
+}
+
+#[test]
+fn plan_encoding_rejects_unresolved_and_malformed_ssh_keys() {
+    for ssh_key in ["/run/rustaller-vm/client.pub", "ssh-ed25519 not-a-key"] {
+        let mut selected = plan(Target::Debian);
+        selected.ssh_keys = vec![ssh_key.into()];
+        assert!(matches!(
+            encode_plan(&selected),
+            Err(PlanCodecError::UnresolvedSshKey)
+        ));
     }
 }
 

@@ -11,6 +11,8 @@ global_asm!(include_str!("entry.S"), options(att_syntax));
 unsafe extern "C" {
     pub fn read_sectors(low: u32, high: u32, count: u32) -> u32;
     fn console_service(service: u32, c: u32) -> u32;
+    fn rustaller_memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
+    fn rustaller_memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32;
     pub fn enter_linux(address: u32) -> !;
 }
 pub fn halt() -> ! {
@@ -206,19 +208,13 @@ pub fn wait() {
     }
 }
 
-// The freestanding target has no libc. Volatile byte operations keep LLVM
-// from lowering these implementations into calls back to the same symbols.
+// The freestanding target has no libc. Assembly provides the bulk copy and
+// compare loops; volatile byte operations keep the remaining Rust routines
+// from being lowered into calls back to the same symbols.
 use core::ffi::c_void;
 #[unsafe(no_mangle)]
 unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-    for i in 0..n {
-        unsafe {
-            dst.cast::<u8>()
-                .add(i)
-                .write_volatile(src.cast::<u8>().add(i).read_volatile())
-        }
-    }
-    dst
+    unsafe { rustaller_memcpy(dst, src, n) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn memset(dst: *mut c_void, value: i32, n: usize) -> *mut c_void {
@@ -246,14 +242,7 @@ unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> 
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-    for i in 0..n {
-        let x = unsafe { a.cast::<u8>().add(i).read_volatile() };
-        let y = unsafe { b.cast::<u8>().add(i).read_volatile() };
-        if x != y {
-            return i32::from(x) - i32::from(y);
-        }
-    }
-    0
+    unsafe { rustaller_memcmp(a, b, n) }
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
