@@ -3,12 +3,52 @@ use crate::command::{CommandError, CommandRunner, CommandSpec, run_checked};
 use crate::fsutil::effective_uid;
 use crate::shared::configure::validate_planned_file;
 use std::fs::{self, DirBuilder};
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Read the source root account's existing authorized public keys. Lines with
+/// authorized_keys options are skipped rather than silently broadening access.
+pub fn read_existing_public_keys(root: &Path) -> io::Result<Vec<String>> {
+    let path = root.join("root/.ssh/authorized_keys");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+        return Err(io::Error::other(
+            "source authorized_keys must be a regular file of at most 1 MiB",
+        ));
+    }
+    let mut text = String::new();
+    fs::File::open(&path)?
+        .take(1024 * 1024 + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > 1024 * 1024 {
+        return Err(io::Error::other("source authorized_keys is oversized"));
+    }
+    let mut keys = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if crate::shared::configure::valid_public_key(line)
+            && line
+                .split_ascii_whitespace()
+                .nth(1)
+                .is_some_and(|body| body.len() >= 20)
+            && !keys.iter().any(|old| old == line)
+        {
+            keys.push(line.to_owned());
+            if keys.len() == 128 {
+                break;
+            }
+        }
+    }
+    Ok(keys)
+}
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum KeyType {
     #[default]
@@ -214,4 +254,29 @@ pub fn date_comment() -> String {
         .map(|text| text.trim().to_owned())
         .filter(|text| text.len() == 8 && text.bytes().all(|b| b.is_ascii_digit()))
         .unwrap_or_else(|| "rustaller".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    #[test]
+    fn existing_source_keys_are_bounded_filtered_and_deduplicated() {
+        let root = Scratch::new("source-public-keys");
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE2kmWV2TOsArVwWboLjrmQX8eZ7Dw6P/7uF6m2L9TM+ source";
+        root.write(
+            "root/.ssh/authorized_keys",
+            &format!("# comment\n{key}\n{key}\nssh-ed25519 invalid\nfrom=\"10.0.0.0/8\" {key}\n"),
+        );
+        assert_eq!(read_existing_public_keys(&root.0).unwrap(), vec![key]);
+    }
+
+    #[test]
+    fn absent_source_keys_are_empty_and_unsafe_files_fail_closed() {
+        let root = Scratch::new("source-public-keys");
+        assert!(read_existing_public_keys(&root.0).unwrap().is_empty());
+        fs::create_dir_all(root.0.join("root/.ssh/authorized_keys")).unwrap();
+        assert!(read_existing_public_keys(&root.0).is_err());
+    }
 }

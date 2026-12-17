@@ -39,7 +39,7 @@ sudo ./rustaller-x86_64-linux-musl
 首次使用可按以下顺序操作：
 
 1. **Install a system**：选择目标发行版。
-2. **Account and SSH**：设置管理员与至少一个 SSH 公钥。
+2. **Account and SSH**：设置管理员；未提供公钥时，默认读取原系统 root 账户的 `authorized_keys`。
 3. 配置磁盘、网络、DNS、swap 等选项。
 4. **Review installation**：核对完整计划。
 5. 运行只读预检，输入与目标磁盘绑定的确认令牌。
