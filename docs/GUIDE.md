@@ -466,9 +466,12 @@ Alpine/musl rejects this option.
 ### Accounts, host settings, kernel and services
 
 Installation and SSH-enabled Live rescue require at least one valid public key.
-Add keys under **Account and SSH > SSH public keys**. Rustaller resolves
-and validates them on the host before handoff. The same account and port apply
-in Live and on the target. The SSH port is 1–65535 (default 22).
+Add keys under **Account and SSH > SSH public keys**. If none are supplied,
+Rustaller reads the source root account's `/root/.ssh/authorized_keys`, keeps at
+most 128 valid unique entries, and skips option-prefixed lines rather than
+silently removing their restrictions. Rustaller resolves and validates the
+selected keys on the host before handoff. The same account and port apply in
+Live and on the target. The SSH port is 1–65535 (default 22).
 
 The SSH daemon requires public-key authentication and disables password,
 keyboard-interactive and empty-password authentication. The default `admin`

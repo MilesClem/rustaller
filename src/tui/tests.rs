@@ -6,6 +6,7 @@ use ratatui::{Terminal, backend::TestBackend};
 use rustaller::codec::encode_plan;
 use rustaller::config::{DnsMode, InstallProfile, Ipv6Policy, RootFilesystem};
 use rustaller::model::BootMode;
+use std::fs;
 
 const PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= rustaller-test";
 const KEY_SOURCE: &str = "https://example.test/KEY-SOURCE-SENTINEL";
@@ -1427,4 +1428,20 @@ fn reuse_sizes_uses_only_directly_mounted_partitions_on_the_selected_disk() {
     wizard.draft_mut().set(Field::Disk, "vda".into());
     wizard.storage.mounts[0].filesystem = "ext4".into();
     assert!(wizard.reusable_sizes().is_none());
+}
+
+#[test]
+fn existing_root_keys_prefill_every_target_when_none_are_provided() {
+    let root = std::env::temp_dir().join(format!("rustaller-source-keys-{}", std::process::id()));
+    fs::create_dir_all(root.join("root/.ssh")).unwrap();
+    fs::write(
+        root.join("root/.ssh/authorized_keys"),
+        format!("{PUBLIC_KEY}\n"),
+    )
+    .unwrap();
+    let mut wizard = wizard();
+    wizard.prefill_existing_keys(&root).unwrap();
+    assert!(wizard.drafts.iter().all(|draft| draft.keys.len() == 1));
+    assert_eq!(wizard.build_plan().unwrap().ssh_keys, vec![PUBLIC_KEY]);
+    fs::remove_dir_all(root).unwrap();
 }
