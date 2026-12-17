@@ -286,6 +286,11 @@ pub fn run_from_files<R: CommandRunner>(
         if let Err(restart_error) = run_checked(runner, &mdev) {
             eprintln!("rustaller-worker: cannot restore Live device events: {restart_error}");
         }
+        if mount_attempted {
+            if let Err(error) = terminate_target_processes(root) {
+                eprintln!("rustaller-worker: cannot stop target processes: {error}");
+            }
+        }
         if mount_attempted && let Err(unmount_error) = unmount_target(runner, root) {
             eprintln!("rustaller-worker: target cleanup failed: {unmount_error}");
         }
@@ -300,6 +305,7 @@ pub fn run_from_files<R: CommandRunner>(
         }
         return Err(error);
     }
+    terminate_target_processes(root)?;
     unmount_target(runner, root)?;
     let mut finishing = CancellableRunner::new(runner, signal_cancellation);
     checked(&mut finishing, "sync", [] as [&str; 0], "live-final-sync")?;
@@ -737,6 +743,44 @@ fn mount_pseudo<R: CommandRunner>(runner: &mut R, root: &Path) -> Result<(), Liv
     )?;
     Ok(())
 }
+fn terminate_target_processes(root: &Path) -> Result<(), LiveInstallError> {
+    let own_pid = i32::try_from(std::process::id()).unwrap_or(i32::MAX);
+    for entry in fs::read_dir("/proc")? {
+        let entry = entry?;
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|value| value.parse::<i32>().ok())
+            .filter(|pid| *pid > 1 && *pid != own_pid)
+        else {
+            continue;
+        };
+        let process = entry.path();
+        let Ok(process_root) = fs::read_link(process.join("root")) else {
+            continue;
+        };
+        let process_cwd = fs::read_link(process.join("cwd")).ok();
+        if !target_process_path(&process_root, root)
+            && !process_cwd.is_some_and(|cwd| target_process_path(&cwd, root))
+        {
+            continue;
+        }
+        // SAFETY: the PID came from this process's /proc and still resolved to
+        // the target root or working directory immediately before the signal.
+        if unsafe { libc::kill(pid, libc::SIGKILL) } != 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(error.into());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn target_process_path(path: &Path, root: &Path) -> bool {
+    path == root || path.starts_with(root)
+}
+
 fn unmount_target<R: CommandRunner>(runner: &mut R, root: &Path) -> Result<(), LiveInstallError> {
     for name in ["sys", "proc", "dev"] {
         let path = root.join(name);
@@ -864,6 +908,15 @@ impl Drop for InstallLock {
 mod tests {
     use super::*;
     use crate::command::{CommandOutput, MockRunner};
+
+    #[test]
+    fn target_process_cleanup_matches_only_the_target_tree() {
+        let root = Path::new("/os");
+        assert!(target_process_path(Path::new("/os"), root));
+        assert!(target_process_path(Path::new("/os/dev/null"), root));
+        assert!(!target_process_path(Path::new("/"), root));
+        assert!(!target_process_path(Path::new("/os-other/process"), root));
+    }
 
     #[test]
     fn cleanup_unmounts_owned_pseudo_trees_then_fat_boot_before_root() {

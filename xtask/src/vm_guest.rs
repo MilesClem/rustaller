@@ -51,7 +51,7 @@ fn run() -> Result<(), String> {
     let id = os
         .lines()
         .find_map(|line| line.strip_prefix("ID="))
-        .map(|id| id.trim_matches('"'))
+        .map(|id| id.trim_matches('"').trim_matches(char::from(39)))
         .ok_or("missing os-release ID")?;
     if id != target {
         return Err(format!("expected {target}, got {id}"));
@@ -562,7 +562,7 @@ fn verify_gentoo_openrc(transport: &[(String, String)]) -> Result<(), String> {
     }
     run_capture("rc-service", &["sshd", "status"], transport)?;
     let runlevel = run_capture("rc-update", &["show", "default"], transport)?;
-    if !runlevel.contains("net.") || !runlevel.contains("sshd") {
+    if (!runlevel.contains("net.") && !runlevel.contains("dhcpcd")) || !runlevel.contains("sshd") {
         return Err("Gentoo OpenRC network/SSH services are not enabled".into());
     }
     Ok(())

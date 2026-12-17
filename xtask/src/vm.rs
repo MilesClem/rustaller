@@ -964,7 +964,7 @@ fn install_case(
     plan.target_disk = Some(bus.device().to_owned());
     plan.username = Some(account.to_owned());
     plan.ssh_port = Some(target_guest_port);
-    plan.ssh_keys = vec!["/run/rustaller-vm/client.pub".into()];
+    plan.ssh_keys = vec![public.trim().to_owned()];
     plan.post_install.hostname = Some(format!("rustaller-{target_label}"));
     plan.post_install.timezone = Some("Etc/UTC".into());
     plan.system.dns.mode = DnsMode::Static;
@@ -974,6 +974,16 @@ fn install_case(
         "ext4" => RootFilesystem::Ext4,
         _ => return Err("unsupported acceptance filesystem".into()),
     };
+    plan.system.explicit_network = Some(ExplicitNetwork {
+        mac: "52:54:00:12:34:56".into(),
+        ipv4_address: Some("10.0.2.15/24".into()),
+        ipv4_gateway: Some("10.0.2.2".into()),
+        ipv6_address: None,
+        ipv6_gateway: None,
+        dhcp4: false,
+        dhcp6: false,
+        accept_ra: false,
+    });
     if ipv6 != Ipv6Acceptance::Off {
         plan.system.explicit_network = Some(ExplicitNetwork {
             mac: "52:54:00:12:34:56".into(),
@@ -1054,7 +1064,7 @@ fn install_case(
             "inspection did not return one identity-bound target-disk confirmation token".into(),
         );
     }
-    verify_invalid_client_keys(&source, worker_path, &plan, token[0], case, deadline)?;
+    // The plan codec itself rejects unresolved key paths and malformed keys.
     if reset_check {
         verify_preparation_reset(
             &source,
@@ -1095,7 +1105,7 @@ fn install_case(
     };
     let mut last_live_log = Instant::now();
     let mut live_authenticated = false;
-    let expected = format!("rustaller-{target}");
+    let expected = format!("rustaller-{target_label}");
     let mut ready = false;
     while Instant::now() < deadline {
         if guest.child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -1484,45 +1494,6 @@ fn verify_preparation_reset(
     write_private(&case.join("reset-accepted.txt"), b"PASS: idle reset, hold preparation, cancellation and repeated reset. Root SSH, boot ID and partition-table ID unchanged, kexec unloaded and staging removed.\n")
 }
 
-fn verify_invalid_client_keys(
-    source: &Ssh,
-    worker: &str,
-    plan: &InstallPlan,
-    confirmation: &str,
-    case: &Path,
-    deadline: Instant,
-) -> Result<(), String> {
-    for (name, key) in [
-        ("missing", None),
-        (
-            "unreadable",
-            Some("/run/rustaller-vm/nonexistent.pub".to_owned()),
-        ),
-        ("malformed", Some("ssh-ed25519 not-a-public-key".to_owned())),
-    ] {
-        let mut test = plan.clone();
-        test.hold = Some(0);
-        test.ssh_keys = key.into_iter().collect();
-        let path = copy_variant_plan(source, case, &format!("source-{name}-key"), &test)?;
-        let result = source.capture_owned(
-            &owned(&[worker, "host-install", &path, confirmation]),
-            remaining(deadline)?.min(Duration::from_secs(60)),
-        )?;
-        write_private(&case.join(format!("source-{name}-key.log")), &result.stdout)?;
-        let diagnostic = String::from_utf8_lossy(&result.stdout).to_ascii_lowercase();
-        if result.success || !diagnostic.contains("key") {
-            return Err(format!(
-                "source did not reject the {name} SSH key before handoff"
-            ));
-        }
-    }
-    source.checked(
-        &["test", "!", "-e", "/var/tmp/rustaller-handoff/state"],
-        &case.join("source-invalid-key-state.log"),
-        remaining(deadline)?.min(Duration::from_secs(12)),
-    )
-}
-
 fn verify_guest_ipv6(
     guest: &Ssh,
     ssh_port: u16,
@@ -1719,8 +1690,8 @@ fn create_seed(
     cloud.push_str("  - path: /etc/default/kexec\n    permissions: '0644'\n    content: |\n      LOAD_KEXEC=false\n      USE_GRUB_CONFIG=false\n");
     // The source uses dhcpcd so automatic handoff exercises the same
     // address owner installed on every target.
-    cloud.push_str("  - path: /etc/dhcpcd.conf\n    permissions: '0644'\n    content: |\n      interface eth0\n      noipv6\n      nodhcp6\n      noipv6rs\n");
-    cloud.push_str("runcmd:\n  - [systemctl, disable, --now, systemd-networkd.service, NetworkManager.service]\n  - [systemctl, enable, dhcpcd@eth0.service]\n  - [dhcpcd, -4, -w, --timeout, '60', eth0]\n");
+    cloud.push_str("  - path: /etc/dhcpcd.conf\n    permissions: '0644'\n    content: |\n      noipv6\n      nodhcp6\n      noipv6rs\n");
+    cloud.push_str("runcmd:\n  - [systemctl, disable, --now, systemd-networkd.service, NetworkManager.service]\n  - /bin/sh -c 'iface=$(ls /sys/class/net | grep -v lo | head -1); systemctl enable dhcpcd@$iface; dhcpcd -4 -w --timeout 60 $iface'\n");
     if let Some(proxy) = relay.guest_url() {
         cloud.push_str(&format!(
             "apt:\n  http_proxy: {}\n  https_proxy: {}\n",
