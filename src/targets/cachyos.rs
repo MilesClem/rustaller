@@ -275,10 +275,9 @@ pub fn prepare_assets<R: CommandRunner>(
         ),
     )?;
 
-    let isa = guest_isa();
     let config = work.join("cachyos-pacman.conf");
     let official = super::rolling::arch_configuration(plan.system.strip_docs())?;
-    let optimized = repository_config(&official, isa)?;
+    let baseline = baseline_repository_config(&official)?;
     let mut packages = super::packages::pacstrap_packages(
         plan.system.root_filesystem,
         plan.account_name(),
@@ -314,10 +313,10 @@ pub fn prepare_assets<R: CommandRunner>(
         )
     };
     let result = solve(official, &packages, "arch-resolve-official-bootstrap").and_then(|()| {
-        packages.extend([server_target(isa), "mkinitcpio".into()]);
+        packages.extend([baseline_server_target(), "mkinitcpio".into()]);
         packages.extend(configuration.extra_packages.into_iter().map(str::to_owned));
         solve(
-            optimized,
+            baseline,
             &packages,
             "cachyos-resolve-authenticated-server-kernel",
         )
@@ -386,6 +385,10 @@ fn server_target(isa: IsaLevel) -> String {
     format!("{repository}/{}", kernel_package())
 }
 
+fn baseline_server_target() -> String {
+    format!("cachyos/{}", kernel_package())
+}
+
 fn repository_blocks(isa: IsaLevel) -> String {
     let mut repositories = String::new();
     if let Some(tier) = repo_tier(isa) {
@@ -405,6 +408,26 @@ fn repository_blocks(isa: IsaLevel) -> String {
     repositories
 }
 
+pub fn baseline_repository_config(base: &str) -> Result<String, CachyosError> {
+    let (options, arch_repos) = base
+        .split_once("\n[core]\n")
+        .ok_or_else(|| error("Arch core repository missing"))?;
+    if options
+        .lines()
+        .filter(|line| *line == "Architecture = x86_64")
+        .count()
+        != 1
+        || base
+            .lines()
+            .any(|line| line.trim_start().starts_with("[cachyos"))
+    {
+        return Err(error("unexpected initial Arch repository configuration"));
+    }
+    Ok(format!(
+        "{options}\n[cachyos]\nSigLevel = Required\nServer = {BASELINE_REPOSITORY}\n\n[core]\n{arch_repos}"
+    ))
+}
+
 pub fn repository_config(base: &str, isa: IsaLevel) -> Result<String, CachyosError> {
     let (options, arch_repos) = base
         .split_once("\n[core]\n")
@@ -420,12 +443,8 @@ pub fn repository_config(base: &str, isa: IsaLevel) -> Result<String, CachyosErr
     {
         return Err(error("unexpected initial Arch repository configuration"));
     }
-    let options = if let Some(tier) = repo_tier(isa) {
-        options.replacen(
-            "Architecture = x86_64",
-            &format!("Architecture = x86_64 x86_64_{tier}"),
-            1,
-        )
+    let options = if repo_tier(isa).is_some() {
+        options.replacen("Architecture = x86_64", "Architecture = auto", 1)
     } else {
         options.into()
     };
@@ -439,8 +458,9 @@ fn write(root: &Path, path: &str, bytes: &[u8], mode: u32) -> Result<(), Cachyos
     write_config::<CachyosError>(&root.join(path), bytes, mode)
 }
 
-/// Install the signed native keyring before repository activation. The first
-/// transaction that can install optimized packages is the full kernel upgrade.
+/// Install the signed native keyring and a baseline x86_64 repository first.
+/// Arch's stock pacman cannot parse optimized x86_64_v3/v4 package names; the
+/// baseline CachyOS pacman must be installed before activating an ISA tier.
 pub fn configure_repositories<R: CommandRunner>(
     r: &mut R,
     root: &Path,
@@ -506,9 +526,24 @@ pub fn configure_repositories<R: CommandRunner>(
         ),
     )?;
     let path = "etc/pacman.conf";
-    let config = repository_config(&read_config(&root.join(path))?, guest_isa())?;
+    let config = baseline_repository_config(&read_config(&root.join(path))?)?;
     write(root, path, config.as_bytes(), 0o644)?;
     fs::remove_dir_all(root.join(staging))?;
+    Ok(())
+}
+
+/// Activate optimized repositories only after the CachyOS pacman bootstrap.
+pub fn activate_repositories(root: &Path) -> Result<(), CachyosError> {
+    validate_root(root).map_err(error)?;
+    let path = root.join("etc/pacman.conf");
+    let config = read_config(&path)?;
+    let baseline = format!("[cachyos]\nSigLevel = Required\nServer = {BASELINE_REPOSITORY}\n\n");
+    if config.matches(&baseline).count() != 1 {
+        return Err(error("baseline CachyOS repository configuration changed"));
+    }
+    let base = config.replace(&baseline, "");
+    let optimized = repository_config(&base, guest_isa())?;
+    write(root, "etc/pacman.conf", optimized.as_bytes(), 0o644)?;
     Ok(())
 }
 
@@ -545,6 +580,14 @@ pub(super) fn configured_server_target(root: &Path) -> Result<String, CachyosErr
         return Err(error(
             "configured CachyOS server or signature policy changed",
         ));
+    }
+    let architecture = if selected == IsaLevel::V1 {
+        "Architecture = x86_64"
+    } else {
+        "Architecture = auto"
+    };
+    if !config.lines().any(|line| line.trim() == architecture) {
+        return Err(error("configured CachyOS package architecture changed"));
     }
     Ok(server_target(selected))
 }
