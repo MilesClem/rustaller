@@ -15,7 +15,7 @@ These are real QEMU results using `cargo xtask vm-acceptance`, not conclusions f
 
 ## Host and isolation
 
-Host identifier: **ESTake / REDACTED_VPS_IP**. The 2026-11-17 tests used host kernel `6.12.117+deb13-amd64`; the resumed 2026-11-19 Arch tests used `6.12.117+deb13-cloud-amd64`, boot ID `37b0e56e-97f3-4e6a-ae51-03d82d705d61`. A restart/kernel change occurred between sessions; its cause is unverified. No host reboot or kernel installation was issued by this work. The environments are recorded separately, not treated as identical host-kernel evidence.
+Host identifier: **ESTake / `REDACTED_VPS_IP`**. The 2026-11-17 tests used host kernel `6.12.117+deb13-amd64`; the resumed 2026-11-19 Arch tests used `6.12.117+deb13-cloud-amd64`, boot ID `37b0e56e-97f3-4e6a-ae51-03d82d705d61`. A restart/kernel change occurred between sessions; its cause is unverified. No host reboot or kernel installation was issued by this work. The environments are recorded separately, not treated as identical host-kernel evidence.
 
 Both inventories showed 3 guest-visible Ryzen 9 9950X vCPUs, approximately 2.8 GiB RAM, no host swap, usable nested KVM and sufficient disk space. Test guests ran **sequentially**, q35/KVM, `-cpu host`, **2 vCPUs / 1536 MiB RAM / new 8 GiB qcow2 overlay / virtio-blk / 512-byte sectors**, with a 1024 MiB FAT32 `/boot`. SeaBIOS was **1.16.3-2** and OVMF **2025.02-8+deb13u1**, QEMU **10.0.13**. EFI cases had independent copied variable stores. The firmware hashes and original inventory remain in the initial evidence.
 

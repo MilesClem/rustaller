@@ -336,8 +336,9 @@ The firmware interfaces follow the [Linux x86 boot protocol](https://docs.kernel
 Use the pinned `rust-toolchain.toml` toolchain (Rust 1.99.1, rustfmt, Clippy,
 `x86_64-unknown-linux-musl`). The workspace includes `rustaller`, its three boot crates and
 `xtask`; `tui` is the default and required host interface using ratatui/crossterm. Core/worker
-application logic uses Rust and the standard library. `libc` is test-only;
-`sha2` remains required by xtask for release integrity.
+application logic uses Rust and the standard library. `libc` is used by the Live
+worker for Linux `pidfd`/`poll` process cleanup; `sha2` remains required by xtask
+for release integrity.
 
 ```console
 cargo xtask check

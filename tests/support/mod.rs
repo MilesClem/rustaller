@@ -2,8 +2,10 @@
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, path::PathBuf};
+pub const TEST_PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= rustaller-test";
 #[allow(dead_code)]
-pub const PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= rustaller-test";
+pub const PUBLIC_KEY: &str = TEST_PUBLIC_KEY;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 pub struct Scratch(pub PathBuf);

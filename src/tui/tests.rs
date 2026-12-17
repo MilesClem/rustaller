@@ -8,7 +8,8 @@ use rustaller::config::{DnsMode, InstallProfile, Ipv6Policy, RootFilesystem};
 use rustaller::model::BootMode;
 use std::fs;
 
-const PUBLIC_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= rustaller-test";
+const PUBLIC_KEY: &str =
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= rustaller-test";
 const KEY_SOURCE: &str = "https://example.test/KEY-SOURCE-SENTINEL";
 
 fn wizard() -> Wizard {

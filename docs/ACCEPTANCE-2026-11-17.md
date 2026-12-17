@@ -15,7 +15,7 @@ Only one VPS was accessible. `/root/.ssh` contained only inbound `authorized_key
 
 | Host | Observed capabilities | Role |
 |---|---|---|
-| ESTake, REDACTED_VPS_IP | Debian 13, kernel 6.12.117+deb13-amd64; 3 vCPUs, AMD Ryzen 9 9950X guest-visible CPU, SVM/NPT; 2.8 GiB RAM, no swap; initially 64 GiB available storage; KVM VPS; usable `/dev/kvm` | Sequential baseline KVM tests only |
+| ESTake, `REDACTED_VPS_IP` | Debian 13, kernel 6.12.117+deb13-amd64; 3 vCPUs, AMD Ryzen 9 9950X guest-visible CPU, SVM/NPT; 2.8 GiB RAM, no swap; initially 64 GiB available storage; KVM VPS; usable `/dev/kvm` | Sequential baseline KVM tests only |
 
 A paused, disposable QEMU `q35,accel=kvm -cpu host -m 128` probe initialized successfully and was terminated without attaching any disk. Actual install guests also ran with explicit `-accel kvm`; there was no TCG fallback. Other hosts' KVM/TCG suitability is unknown. TCG was not executed here.
 

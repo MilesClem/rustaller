@@ -2453,9 +2453,8 @@ mod runtime_tests {
         fs::create_dir_all(root.0.join("home/alice")).unwrap();
         let mut plan = crate::model::InstallPlan::new(Target::Debian);
         plan.username = Some("alice".into());
-        plan.ssh_keys.push(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f alice".into(),
-        );
+        plan.ssh_keys
+            .push(crate::test_support::TEST_PUBLIC_KEY.into());
         let effective = ssh_policy_facts(&plan);
         let mut runner = MockRunner::new(
             [

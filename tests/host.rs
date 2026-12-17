@@ -311,10 +311,7 @@ mod handoff {
     }
     fn plan() -> InstallPlan {
         let mut plan = InstallPlan::new(Target::Debian);
-        plan.ssh_keys.push(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
-                .into(),
-        );
+        plan.ssh_keys.push(crate::support::TEST_PUBLIC_KEY.into());
         plan
     }
     fn deployment(plan: &InstallPlan) -> HostDeployment {

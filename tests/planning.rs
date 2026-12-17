@@ -1,14 +1,13 @@
+mod support;
 use rustaller::codec::{PlanCodecError, decode_plan, encode_plan};
 use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
 use rustaller::model::{InstallPlan, PlanError, Target, validate_host_arch};
+use support::TEST_PUBLIC_KEY;
 
 fn plan(target: Target) -> InstallPlan {
     let mut plan = InstallPlan::new(target);
     plan.username = Some("admin".into());
-    plan.ssh_keys = vec![
-        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= test"
-            .into(),
-    ];
+    plan.ssh_keys = vec![TEST_PUBLIC_KEY.into()];
     plan
 }
 
@@ -57,10 +56,7 @@ fn credentials_require_public_keys_and_valid_accounts() {
         assert!(!rustaller::shared::configure::valid_public_key(
             "ssh-ed25519 not-a-key"
         ));
-        selected.ssh_keys = vec![
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= test"
-                .into(),
-        ];
+        selected.ssh_keys = vec![TEST_PUBLIC_KEY.into()];
         selected.username = Some("root".into());
         selected.validate_install_credentials().unwrap();
     }

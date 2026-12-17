@@ -259,12 +259,12 @@ pub fn date_comment() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::Scratch;
+    use crate::test_support::{Scratch, TEST_PUBLIC_KEY};
 
     #[test]
     fn existing_source_keys_are_bounded_filtered_and_deduplicated() {
         let root = Scratch::new("source-public-keys");
-        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= source";
+        let key = TEST_PUBLIC_KEY;
         root.write(
             "root/.ssh/authorized_keys",
             &format!("# comment\n{key}\n{key}\nssh-ed25519 invalid\nfrom=\"10.0.0.0/8\" {key}\n"),

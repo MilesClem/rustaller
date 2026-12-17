@@ -238,10 +238,7 @@ mod system_config {
     fn minimal_plan_options_roundtrip_and_old_plan_schemas_fail_closed() {
         let mut plan = InstallPlan::new(Target::Debian);
         plan.username = Some("admin".into());
-        plan.ssh_keys = vec![
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= test"
-                .into(),
-        ];
+        plan.ssh_keys = vec![crate::support::TEST_PUBLIC_KEY.into()];
         plan.system.profile = InstallProfile::Minimal;
         plan.system.with_tools = true;
         plan.system.keep_docs = true;
