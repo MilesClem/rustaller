@@ -1,6 +1,7 @@
 //! Read-only, partition-bounded FAT32 over BIOS INT 13h extensions.
 use crate::Result;
 use crate::machine::read_sectors;
+use crate::runs::{MAX_SECTORS, contiguous_clusters};
 use core::ptr;
 use rustaller_boot_core::boot_payload_size;
 
@@ -29,7 +30,7 @@ fn u32at(b: &[u8], i: usize) -> u32 {
 }
 
 fn read(lba: u64, sectors: u32, to: &mut [u8]) -> Result<()> {
-    if sectors == 0 || sectors > 64 || to.len() > sectors as usize * 512 {
+    if sectors == 0 || sectors > MAX_SECTORS || to.len() > sectors as usize * 512 {
         return Err("invalid EDD read");
     }
     // The real-mode thunk reads at most 32 KiB into reserved low conventional
@@ -269,10 +270,23 @@ impl Fat {
                 skip -= spc;
             } else {
                 let sec = self.sector(c)?;
+                // Rustaller formats /boot with one sector per cluster. Without
+                // coalescing, a 100 MiB initramfs requires 204800 INT 13h calls.
+                let requested = out.len().div_ceil(512) as u32;
+                let budget = (remaining + 1).min((skip + requested).div_ceil(spc));
+                let count =
+                    contiguous_clusters(c, budget.min((MAX_SECTORS / spc).max(1)), |cluster| {
+                        self.next(cluster)
+                    })?;
+                c += count - 1;
+                remaining -= count - 1;
+                let run = count * spc;
                 let mut i = skip;
                 skip = 0;
-                while i < spc && !out.is_empty() {
-                    let sectors = (spc - i).min(64).min(out.len().div_ceil(512) as u32);
+                while i < run && !out.is_empty() {
+                    let sectors = (run - i)
+                        .min(MAX_SECTORS)
+                        .min(out.len().div_ceil(512) as u32);
                     if sec + i + sectors > self.sectors {
                         return Err("read outside FAT volume");
                     }

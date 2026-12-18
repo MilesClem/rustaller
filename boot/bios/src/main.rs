@@ -9,6 +9,8 @@ mod linux;
 #[cfg(target_arch = "x86")]
 mod machine;
 #[cfg(target_arch = "x86")]
+mod runs;
+#[cfg(target_arch = "x86")]
 type Result<T> = core::result::Result<T, &'static str>;
 #[cfg(not(target_arch = "x86"))]
 fn main() {

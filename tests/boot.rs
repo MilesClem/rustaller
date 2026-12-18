@@ -1,3 +1,5 @@
+#[path = "../boot/bios/src/runs.rs"]
+mod bios_runs;
 mod support;
 use rustaller::shared::storage::{DiskLayout, PartitionRole};
 use rustaller::worker::live::validate_live_plan_with_uid;
@@ -5,6 +7,38 @@ use rustaller::{
     config::RootFilesystem,
     model::{BootMode, InstallPlan, Target},
 };
+#[test]
+fn bios_reads_only_verified_contiguous_clusters_up_to_the_edd_limit() {
+    use bios_runs::contiguous_clusters;
+    let mut calls = 0;
+    let n = contiguous_clusters(120, 2048, |cluster| {
+        calls += 1;
+        Ok(Some(cluster + 1))
+    })
+    .unwrap();
+    assert_eq!((n, calls), (64, 63));
+    assert_eq!(
+        contiguous_clusters(7, 1, |_| panic!("read past file end")),
+        Ok(1)
+    );
+    assert_eq!(
+        contiguous_clusters(17, 10, |cluster| Ok(Some(if cluster == 20 {
+            9
+        } else {
+            cluster + 1
+        }))),
+        Ok(4)
+    );
+    assert_eq!(
+        contiguous_clusters(7, 2, |_| Ok(None)),
+        Err("short FAT chain")
+    );
+    assert_eq!(
+        contiguous_clusters(7, 2, |_| Err("bad link")),
+        Err("bad link")
+    );
+}
+
 fn entry() -> rustaller_boot_core::Entry {
     rustaller_boot_core::Entry {
         name: "current".into(),
