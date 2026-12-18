@@ -53,7 +53,7 @@ pub fn default_hostname(target: Target, root: &Path) -> String {
 }
 
 pub fn resolve_install_hostname(plan: &mut InstallPlan, root: &Path) {
-    if plan.target.is_automatic() && plan.hold != Some(1) && plan.post_install.hostname.is_none() {
+    if plan.target.is_automatic() && !plan.is_rescue() && plan.post_install.hostname.is_none() {
         plan.post_install.hostname = Some(default_hostname(plan.target, root));
     }
 }

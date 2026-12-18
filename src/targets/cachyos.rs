@@ -61,11 +61,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    {
-        let mut argv = vec![root.as_os_str().to_owned()];
-        argv.extend(args.into_iter().map(|a| a.as_ref().to_owned()));
-        crate::command::target_command("chroot", argv, phase).env("LC_ALL", "C")
-    }
+    crate::command::target_chroot(root, args, phase).env("LC_ALL", "C")
 }
 fn checked<R: CommandRunner>(r: &mut R, c: &CommandSpec) -> Result<(), CachyosError> {
     run_checked(r, c).map_err(error)

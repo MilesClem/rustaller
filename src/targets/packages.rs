@@ -17,7 +17,7 @@ pub fn configuration_for_plan(
     plan: &InstallPlan,
     target: Target,
 ) -> Result<ConfigurationPlan, PlanError> {
-    if plan.target != target || plan.hold == Some(1) {
+    if plan.target != target || plan.is_rescue() {
         return Err(PlanError::UnexpectedOption("automatic-install"));
     }
     plan.validate()?;
@@ -165,16 +165,15 @@ pub fn verify_kernel_available<R: CommandRunner>(
 ) -> Result<(), KernelAvailabilityError> {
     let configuration =
         configuration_for_plan(plan, plan.target).map_err(KernelAvailabilityError::Plan)?;
-    let mut args = vec![root.as_os_str().to_owned()];
-    let native: Vec<&str> = match plan.target {
-        Target::Alpine => vec![
+    let native: &[&str] = match plan.target {
+        Target::Alpine => &[
             "apk",
             "add",
             "--simulate",
             "--no-cache",
             configuration.kernel,
         ],
-        Target::Gentoo => vec![
+        Target::Gentoo => &[
             "emerge",
             "--pretend",
             "--getbinpkg",
@@ -190,10 +189,9 @@ pub fn verify_kernel_available<R: CommandRunner>(
             )));
         }
     };
-    args.extend(native.into_iter().map(Into::into));
     run_checked(
         runner,
-        &crate::command::target_command("chroot", args, "target-kernel-availability")
+        &crate::command::target_chroot(root, native, "target-kernel-availability")
             .env("LC_ALL", "C"),
     )
     .map_err(KernelAvailabilityError::Command)
@@ -599,7 +597,7 @@ pub struct CleanupPlan {
 
 pub fn cleanup_plan(plan: &ValidatedLivePlan) -> Result<CleanupPlan, ConfigurationError> {
     let plan = plan.plan();
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         return Err(ConfigurationError::RescuePlan);
     }
     plan.system

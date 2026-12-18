@@ -86,7 +86,7 @@ pub fn apply_basic_configuration(
     plan: &ValidatedLivePlan,
 ) -> Result<(), ConfigurationError> {
     let plan = plan.plan();
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         return Err(ConfigurationError::RescuePlan);
     }
     let configuration = plan

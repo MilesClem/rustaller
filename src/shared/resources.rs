@@ -151,7 +151,7 @@ pub fn validate_live_memory(
     memory: MemorySnapshot,
     pending_ram_file_bytes: u64,
 ) -> Result<(), ResourceError> {
-    let target = if plan.hold == Some(1) {
+    let target = if plan.is_rescue() {
         Target::Alpine
     } else {
         plan.target
@@ -265,7 +265,7 @@ pub fn validate_storage(
     disk_bytes: u64,
     gentoo_tar_bytes: Option<u64>,
 ) -> Result<(), ResourceError> {
-    if !plan.target.is_automatic() || plan.hold == Some(1) {
+    if !plan.target.is_automatic() || plan.is_rescue() {
         return Ok(());
     }
     let boot_mib = plan.system.boot_size_mib.unwrap_or(512);

@@ -54,26 +54,13 @@ impl fmt::Display for RollingError {
     }
 }
 impl std::error::Error for RollingError {}
-impl From<PlanError> for RollingError {
-    fn from(e: PlanError) -> Self {
-        Self::Plan(e)
-    }
-}
-impl From<ConfigurationError> for RollingError {
-    fn from(e: ConfigurationError) -> Self {
-        Self::Configuration(e)
-    }
-}
-impl From<CommandError> for RollingError {
-    fn from(e: CommandError) -> Self {
-        Self::Command(e)
-    }
-}
-impl From<io::Error> for RollingError {
-    fn from(e: io::Error) -> Self {
-        Self::Filesystem(e)
-    }
-}
+error_conversions!(
+    RollingError,
+    Plan(PlanError),
+    Configuration(ConfigurationError),
+    Command(CommandError),
+    Filesystem(io::Error),
+);
 
 /// Install Arch using native Alpine packages and the official Arch keyring.
 /// The Live driver must establish /etc/apk/keys from the verified Alpine image
@@ -435,7 +422,7 @@ fn validate_route(
 ) -> Result<(), RollingError> {
     validate_root(root)?;
     plan.plan().validate()?;
-    if plan.plan().target != target || plan.plan().hold == Some(1) {
+    if plan.plan().target != target || plan.plan().is_rescue() {
         return Err(RollingError::InvalidRoute);
     }
     Ok(())
@@ -514,9 +501,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    crate::command::target_command(program, args, phase)
-        .env("LANG", "C.UTF-8")
-        .env("TERM", "dumb")
+    rolling_env(crate::command::target_command(program, args, phase))
+}
+fn rolling_env(spec: CommandSpec) -> CommandSpec {
+    spec.env("LANG", "C.UTF-8").env("TERM", "dumb")
 }
 fn checked<R, I, S>(runner: &mut R, program: &str, args: I, phase: &str) -> Result<(), RollingError>
 where
@@ -532,9 +520,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut out = vec![root.as_os_str().to_owned()];
-    out.extend(args.into_iter().map(|s| s.as_ref().to_owned()));
-    command("chroot", out, phase)
+    rolling_env(crate::command::target_chroot(root, args, phase))
 }
 fn chroot_checked<R, I, S>(
     runner: &mut R,

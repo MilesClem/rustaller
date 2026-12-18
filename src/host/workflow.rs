@@ -20,6 +20,15 @@ pub fn reset_preparation() -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
+fn reduced_identity_warning(
+    plan: &InstallPlan,
+    manifest: &crate::deployment::DeploymentManifest,
+) -> Option<&'static str> {
+    (!plan.is_rescue() && !manifest.disk.has_device_identifier()).then_some(
+        "Reduced disk identity uses the controller slot, partition-table ID and geometry. Check the volume assignment with your provider before authorizing ERASE-TOPOLOGY."
+    )
+}
+
 pub fn inspect_plan(plan: &InstallPlan) -> (crate::host::inspect::PreflightReport, Option<String>) {
     let mut runner = SystemRunner;
     let root = std::path::Path::new("/");
@@ -38,8 +47,9 @@ pub fn inspect_plan(plan: &InstallPlan) -> (crate::host::inspect::PreflightRepor
                 report.warning.push_str(&boot_plan.summary());
             }
             report.warning.push_str("\nOffline inventory checked. Source authentication, kexec readiness and package availability are checked during installation preparation.");
-            if !manifest.disk.has_device_identifier() && plan.hold != Some(1) {
-                report.warning.push_str("\nReduced disk identity uses the controller slot, partition-table ID and geometry. Check the volume assignment with your provider before authorizing ERASE-TOPOLOGY.");
+            if let Some(warning) = reduced_identity_warning(plan, &manifest) {
+                report.warning.push('\n');
+                report.warning.push_str(warning);
             }
             (report, Some(confirmation))
         }
@@ -111,10 +121,8 @@ pub fn run_install_with_worker(
     );
     println!("Firmware: {}", deployment.manifest.boot_mode.as_str());
     println!("{}", deployment.boot_plan.summary());
-    if !deployment.manifest.disk.has_device_identifier() && plan.hold != Some(1) {
-        println!(
-            "Reduced disk identity uses the controller slot, partition-table ID and geometry. Check the volume assignment with your provider before authorizing ERASE-TOPOLOGY."
-        );
+    if let Some(warning) = reduced_identity_warning(plan, &deployment.manifest) {
+        println!("{warning}");
     }
     println!("Confirmation token: {}", deployment.confirmation);
     let confirmation = match provided_confirmation {
@@ -125,7 +133,7 @@ pub fn run_install_with_worker(
                     "Non-interactive execution requires an explicit identity confirmation.".into(),
                 );
             }
-            if plan.hold == Some(1) {
+            if plan.is_rescue() {
                 println!(
                     "Switching to Alpine Live rescue interrupts this session but does not automatically partition a disk. Type the complete confirmation token to continue; any other input cancels."
                 );
@@ -163,7 +171,7 @@ pub fn run_install_with_worker(
             return Ok(());
         }
     }
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         println!("Preparation complete. Switching through kexec into Alpine Live rescue.");
     } else {
         println!(

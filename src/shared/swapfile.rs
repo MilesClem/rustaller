@@ -46,21 +46,12 @@ impl std::fmt::Display for SwapfileError {
     }
 }
 impl std::error::Error for SwapfileError {}
-impl From<ConfigurationError> for SwapfileError {
-    fn from(e: ConfigurationError) -> Self {
-        Self::Configuration(e)
-    }
-}
-impl From<io::Error> for SwapfileError {
-    fn from(e: io::Error) -> Self {
-        Self::Filesystem(e)
-    }
-}
-impl From<CommandError> for SwapfileError {
-    fn from(e: CommandError) -> Self {
-        Self::Command(e)
-    }
-}
+error_conversions!(
+    SwapfileError,
+    Configuration(ConfigurationError),
+    Filesystem(io::Error),
+    Command(CommandError),
+);
 
 /// Returns true only when a new target file and fstab entry were prepared.
 /// Caller owns the mounted root exclusively and must enable native swap boot.
@@ -71,7 +62,7 @@ pub fn prepare_swapfile<R: CommandRunner>(
     mut progress: impl FnMut(u32, u32),
 ) -> Result<bool, SwapfileError> {
     let plan = plan.plan();
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         return Err(ConfigurationError::RescuePlan.into());
     }
     plan.system

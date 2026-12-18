@@ -101,9 +101,9 @@ fn resolve_live_link(root: &Path, link: &super::firstboot::Link, mac: &str) -> i
     if !current_mac.trim().eq_ignore_ascii_case(mac)
         || current_index.trim().parse::<u32>().ok() != Some(link.index)
     {
-        return Err(io::Error::other(format!(
-            "planned MAC {mac} changed during Live enumeration"
-        )));
+        return Err(io::Error::other(
+            "planned MAC changed during Live enumeration",
+        ));
     }
     Ok(path)
 }
@@ -634,10 +634,9 @@ pub(crate) fn verify_live_network<R: CommandRunner>(
     for (network, observed) in manifest.network.iter().zip(current) {
         let link = super::firstboot::resolve_link(&links, &network.mac)?;
         if link.index != observed.index {
-            return Err(io::Error::other(format!(
-                "planned MAC {} moved to another Live interface during verification",
-                network.mac
-            ))
+            return Err(io::Error::other(
+                "planned MAC moved to another Live interface during verification",
+            )
             .into());
         }
         let sysfs_path = resolve_live_link(Path::new("/"), &link, &network.mac)?;

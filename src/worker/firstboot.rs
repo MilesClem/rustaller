@@ -283,11 +283,9 @@ pub(crate) fn resolve_link(output: &str, mac: &str) -> io::Result<Link> {
     let mut matches = links_by_mac(output, mac, false);
     let link = matches
         .next()
-        .ok_or_else(|| io::Error::other(format!("planned MAC {mac} is absent")))?;
+        .ok_or_else(|| io::Error::other("planned MAC is absent"))?;
     if matches.next().is_some() {
-        return Err(io::Error::other(format!(
-            "planned MAC {mac} matches multiple interfaces"
-        )));
+        return Err(io::Error::other("planned MAC matches multiple interfaces"));
     }
     Ok(link)
 }

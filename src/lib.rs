@@ -1,3 +1,12 @@
+// Keep error propagation typed across the host, Live and target boundaries.
+macro_rules! error_conversions {
+    ($error:ty, $($variant:ident($source:ty)),+ $(,)?) => {
+        $(impl From<$source> for $error {
+            fn from(value: $source) -> Self { Self::$variant(value) }
+        })+
+    };
+}
+
 pub mod boot_artifacts {
     include!(concat!(env!("OUT_DIR"), "/boot_artifacts.rs"));
 }

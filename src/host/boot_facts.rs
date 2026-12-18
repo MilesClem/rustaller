@@ -140,7 +140,7 @@ impl BootFacts {
         {
             return BootCompatibility::Warning;
         }
-        if plan.hold == Some(1) {
+        if plan.is_rescue() {
             return BootCompatibility::Supported;
         }
         BootCompatibility::Supported

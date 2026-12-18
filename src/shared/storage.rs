@@ -248,7 +248,7 @@ impl DiskLayout {
         if !valid_disk_name(disk) || bytes == 0 {
             return Err(StorageError::InvalidDisk);
         }
-        if plan.plan().hold == Some(1) {
+        if plan.plan().is_rescue() {
             return Err(StorageError::RescuePlan);
         }
         if plan

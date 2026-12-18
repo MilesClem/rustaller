@@ -58,7 +58,6 @@ fn run() -> Result<(), String> {
     }
     let actual_hostname =
         fs::read_to_string("/proc/sys/kernel/hostname").map_err(|e| e.to_string())?;
-    println!("hostname={}", actual_hostname.trim());
     if actual_hostname.trim() != format!("rustaller-{target}") {
         return Err("target hostname is not applied".into());
     }
@@ -115,13 +114,8 @@ fn run() -> Result<(), String> {
         return Err(format!("target root is not {filesystem}"));
     }
     let fstab = fs::read_to_string("/etc/fstab").map_err(|e| e.to_string())?;
-    // Read-only post-boot diagnostics; activation belongs to native init.
-    println!("{}", run_capture("free", &["-h"], &transport)?);
-    println!(
-        "{}",
-        fs::read_to_string("/proc/swaps").map_err(|e| e.to_string())?
-    );
-    println!("{fstab}");
+    // Verify private mount and swap data locally without copying it into the probe log.
+    run_capture("free", &["-h"], &transport)?;
     if !fstab
         .lines()
         .any(|line| line.starts_with("UUID=") && line.split_whitespace().nth(1) == Some("/"))
@@ -336,14 +330,12 @@ fn verify_ipv6(
         .collect();
     let [row] = rows.as_slice() else {
         return Err(format!(
-            "expected exactly one global-scope IPv6 address, observed {}: {addresses}",
+            "expected exactly one global-scope IPv6 address, observed {}",
             rows.len()
         ));
     };
     if row.get(3) != Some(&expected) || row.contains(&"tentative") || row.contains(&"dadfailed") {
-        return Err(format!(
-            "IPv6 address, prefix or DAD state differs: {addresses}"
-        ));
+        return Err("IPv6 address, prefix or DAD state differs".into());
     }
     let interface = row.get(1).ok_or("IPv6 interface missing in ip output")?;
     let routes = run_capture("ip", &["-6", "route", "show", "default"], &[])?;
@@ -354,18 +346,16 @@ fn verify_ipv6(
         || !fields.windows(2).any(|two| two == ["via", gateway])
         || !fields.windows(2).any(|two| two == ["dev", interface])
     {
-        return Err(format!("unexpected IPv6 default route: {route}"));
+        return Err("unexpected IPv6 default route".into());
     }
-    println!("IPv6 interface {interface}, address {expected}, route {route}");
-    let aaaa: Vec<_> = (dns, 443)
+    if !(dns, 443)
         .to_socket_addrs()
-        .map_err(|e| format!("guest resolver could not resolve {dns}: {e}"))?
-        .filter(|address| address.is_ipv6())
-        .collect();
-    if aaaa.is_empty() {
-        return Err(format!("guest resolver returned no AAAA record for {dns}"));
+        .map_err(|_| "guest resolver lookup failed")?
+        .any(|address| address.is_ipv6())
+    {
+        return Err("guest resolver returned no AAAA record".into());
     }
-    println!("AAAA {dns} {}", aaaa[0].ip());
+    println!("IPv6 addressing, route and AAAA lookup verified");
 
     let mut args = vec![
         "--disable",
@@ -390,7 +380,7 @@ fn verify_ipv6(
     args.push(url);
     let result = run_capture("curl", &args, &[])?;
     let mut fields = result.split_whitespace();
-    let remote: Ipv6Addr = fields
+    let _remote: Ipv6Addr = fields
         .next()
         .ok_or("missing HTTPS peer IP")?
         .parse()
@@ -401,12 +391,10 @@ fn verify_ipv6(
         .parse()
         .map_err(|_| "HTTPS did not bind an IPv6 address")?;
     if local != ip || fields.next() != Some("0") {
-        return Err(format!(
-            "HTTPS TLS verification or local IPv6 address differs: {result}"
-        ));
+        return Err("HTTPS TLS verification or local IPv6 address differs".into());
     }
     let http = fields.next().ok_or("HTTPS HTTP status missing")?;
-    println!("IPv6 TCP/TLS {local} -> {remote}, certificate verified, HTTP {http}");
+    println!("IPv6 TCP/TLS certificate verified, HTTP {http}");
 
     let mut ssh = TcpStream::connect_timeout(
         &SocketAddr::V6(SocketAddrV6::new(ip, ssh_port, 0, 0)),
@@ -421,7 +409,7 @@ fn verify_ipv6(
     if &banner != b"SSH-" {
         return Err("unexpected IPv6 SSH listener banner".into());
     }
-    println!("SSH listener [{ip}]:{ssh_port} returned a valid SSH banner over IPv6");
+    println!("SSH listener returned a valid SSH banner over IPv6");
     Ok(())
 }
 fn config_path() -> &'static str {
@@ -714,9 +702,7 @@ fn run_capture(
         .envs(transport.iter().map(|(key, value)| (key, value)))
         .output()
         .map_err(|e| format!("cannot start {program}: {e}"))?;
-    println!("$ {program} {}", args.join(" "));
-    print!("{}", String::from_utf8_lossy(&output.stdout));
-    eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    // Arguments and captured output may contain addresses, hostnames or credentials.
     if !output.status.success() {
         return Err(format!("{program} failed with {:?}", output.status.code()));
     }

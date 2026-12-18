@@ -1609,7 +1609,7 @@ pub fn report(
     }
     let mut current = observed.render_current();
     current.push_str(&format!("Selected disk (recorded preflight identity): {} ({} bytes)\nStable disk identifiers: [redacted]; installation confirmation is checked separately.\n",manifest.disk.device,manifest.disk.size_bytes));
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         return PreflightReport {
             current,
             target: planned_target(plan, Some(manifest)),
@@ -1781,7 +1781,7 @@ pub fn planned_target(plan: &InstallPlan, manifest: Option<&DeploymentManifest>)
         plan.ssh_port.unwrap_or(22),
         plan.ssh_keys.len(),
     );
-    if plan.hold == Some(1) {
+    if plan.is_rescue() {
         return format!(
             "Alpine Live rescue\nInit: {}\nNo target partitioning or bootloader installation.\n{ssh}",
             crate::model::Target::Alpine

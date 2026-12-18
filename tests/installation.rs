@@ -225,6 +225,33 @@ mod live_install {
     }
 
     #[test]
+    fn diagnostics_hide_disk_network_and_authorization_without_altering_manifest() {
+        let mut value = manifest();
+        value.authorization = "private-confirmation".into();
+        let selected = plan(Target::Debian);
+        let preview = rustaller::host::inspect::planned_target(&selected, Some(&value));
+        assert!(preview.contains("IPv4: static"));
+        assert!(preview.contains("IPv6: static"));
+        let debug = format!("{value:?}");
+        for secret in [
+            "rustaller-test-disk",
+            "aabbccdd",
+            "52:54:00:",
+            "192.0.2.",
+            "2001:db8:",
+            "fe80::",
+            "private-confirmation",
+        ] {
+            assert!(!debug.contains(secret));
+            assert!(!preview.contains(secret));
+        }
+        assert_eq!(
+            decode_manifest(&encode_manifest(&value).unwrap()).unwrap(),
+            value
+        );
+    }
+
+    #[test]
     fn deployment_roundtrips_bounded_identity_network_and_gentoo_source_without_fake_pgp_armor() {
         for boot in [BootMode::Bios, BootMode::Efi] {
             let mut value = manifest();
@@ -362,6 +389,15 @@ mod live_install {
                 .unwrap()
         };
         assert!(validate_install_options(&validate(selection.clone()), &manifest()).is_ok());
+        let mut invalid = manifest();
+        invalid.alpine_branch.clear();
+        assert!(validate_install_options(&validate(selection.clone()), &invalid).is_err());
+        for hold in [None, Some(0), Some(2)] {
+            let mut install = selection.clone();
+            install.hold = hold;
+            assert!(!install.is_rescue());
+            assert!(validate_install_options(&validate(install), &manifest()).is_err());
+        }
         selection.ssh_keys.clear();
         assert!(validate_install_options(&validate(selection), &manifest()).is_err());
     }

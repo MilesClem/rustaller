@@ -196,6 +196,12 @@ impl InstallPlan {
         }
     }
 
+    /// Schema 12 encodes rescue as hold=1. Unlike the two pause points,
+    /// this route must never create a target filesystem.
+    pub const fn is_rescue(&self) -> bool {
+        matches!(self.hold, Some(1))
+    }
+
     pub fn account_name(&self) -> &str {
         self.username.as_deref().unwrap_or(DEFAULT_ACCOUNT)
     }

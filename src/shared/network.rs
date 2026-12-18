@@ -137,7 +137,7 @@ pub fn validate_network_policy(
     manifest
         .validate()
         .map_err(|_| ConfigurationError::InvalidNetwork("invalid deployment manifest"))?;
-    validate_inventory_network_policy(plan, manifest)
+    check_policy(plan, manifest)
 }
 
 /// Offline compatibility checks deliberately have no release-resource fields.
@@ -147,7 +147,17 @@ pub fn validate_inventory_network_policy(
     plan: &InstallPlan,
     manifest: &DeploymentManifest,
 ) -> Result<(), ConfigurationError> {
-    if plan.hold == Some(1) {
+    manifest
+        .validate_inventory()
+        .map_err(|_| ConfigurationError::InvalidNetwork("invalid inherited interface facts"))?;
+    check_policy(plan, manifest)
+}
+
+fn check_policy(
+    plan: &InstallPlan,
+    manifest: &DeploymentManifest,
+) -> Result<(), ConfigurationError> {
+    if plan.is_rescue() {
         return Err(ConfigurationError::RescuePlan);
     }
     if !plan.target.is_automatic() {
@@ -155,9 +165,6 @@ pub fn validate_inventory_network_policy(
             "automatic target required",
         ));
     }
-    manifest
-        .validate_inventory()
-        .map_err(|_| ConfigurationError::InvalidNetwork("invalid inherited interface facts"))?;
     plan.system
         .validate(plan.target, plan.hold)
         .map_err(ConfigurationError::SystemConfig)?;

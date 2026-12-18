@@ -63,46 +63,17 @@ impl std::fmt::Display for LiveInstallError {
     }
 }
 impl std::error::Error for LiveInstallError {}
-impl From<io::Error> for LiveInstallError {
-    fn from(e: io::Error) -> Self {
-        Self::Filesystem(e)
-    }
-}
-impl From<DeploymentError> for LiveInstallError {
-    fn from(e: DeploymentError) -> Self {
-        Self::Deployment(e)
-    }
-}
-impl From<LivePreflightError> for LiveInstallError {
-    fn from(e: LivePreflightError) -> Self {
-        Self::Preflight(e)
-    }
-}
-impl From<CommandError> for LiveInstallError {
-    fn from(e: CommandError) -> Self {
-        Self::Command(e)
-    }
-}
-impl From<InstallError> for LiveInstallError {
-    fn from(e: InstallError) -> Self {
-        Self::Target(e)
-    }
-}
-impl From<ResourceError> for LiveInstallError {
-    fn from(error: ResourceError) -> Self {
-        Self::Resources(error)
-    }
-}
-impl From<crate::shared::storage::StorageError> for LiveInstallError {
-    fn from(e: crate::shared::storage::StorageError) -> Self {
-        Self::Storage(e)
-    }
-}
-impl From<LifecycleError> for LiveInstallError {
-    fn from(e: LifecycleError) -> Self {
-        Self::Lifecycle(e)
-    }
-}
+error_conversions!(
+    LiveInstallError,
+    Filesystem(io::Error),
+    Deployment(DeploymentError),
+    Preflight(LivePreflightError),
+    Command(CommandError),
+    Target(InstallError),
+    Resources(ResourceError),
+    Storage(crate::shared::storage::StorageError),
+    Lifecycle(LifecycleError),
+);
 
 pub fn run_from_files<R: CommandRunner>(
     runner: &mut R,
@@ -181,7 +152,7 @@ pub fn run_from_files<R: CommandRunner>(
     }
     let assets = preparation?;
     install::start_live_services(runner, &plan)?;
-    if plan.plan().hold == Some(1) {
+    if plan.plan().is_rescue() {
         announce("Alpine Live rescue is ready. No disk changes were made.");
         return Ok(InstallOutcome::Rescue);
     }

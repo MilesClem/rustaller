@@ -47,6 +47,18 @@ where
         .env("SYSTEMD_OFFLINE", "1")
 }
 
+/// Build the native argument vector once, preserving non-UTF-8 paths.
+pub(crate) fn target_chroot(
+    root: &std::path::Path,
+    args: impl IntoIterator<Item = impl AsRef<OsStr>>,
+    phase: &str,
+) -> CommandSpec {
+    let mut spec = target_command("chroot", [root], phase);
+    spec.args
+        .extend(args.into_iter().map(|arg| arg.as_ref().to_owned()));
+    spec
+}
+
 #[derive(Clone, Eq, PartialEq)]
 pub enum CommandInput {
     Inherit,
@@ -1179,6 +1191,19 @@ impl CommandRunner for MockRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_chroot_preserves_native_paths_arguments_and_offline_policy() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::path::Path::new(OsStr::from_bytes(b"/os \xff"));
+        let args = ["test", "with spaces", "--flag", ""];
+        let spec = target_chroot(root, args, "probe");
+        assert_eq!(spec.program, "chroot");
+        assert_eq!(spec.args[0], root.as_os_str());
+        assert_eq!(spec.args[1..], args);
+        assert_eq!(spec.env[OsStr::new("SYSTEMD_OFFLINE")], "1");
+        assert_eq!(spec.stdin, CommandInput::Null);
+    }
 
     #[test]
     fn worker_signal_interrupts_an_owned_command() {

@@ -62,56 +62,19 @@ impl std::fmt::Display for InstallError {
     }
 }
 impl std::error::Error for InstallError {}
-impl From<io::Error> for InstallError {
-    fn from(e: io::Error) -> Self {
-        Self::Filesystem(e)
-    }
-}
-impl From<CommandError> for InstallError {
-    fn from(e: CommandError) -> Self {
-        Self::Command(e)
-    }
-}
-impl From<ConfigurationError> for InstallError {
-    fn from(e: ConfigurationError) -> Self {
-        Self::Configuration(e)
-    }
-}
-impl From<super::debian::DebianError> for InstallError {
-    fn from(e: super::debian::DebianError) -> Self {
-        Self::Debian(e)
-    }
-}
-impl From<rolling::RollingError> for InstallError {
-    fn from(e: rolling::RollingError) -> Self {
-        Self::Rolling(e)
-    }
-}
-impl From<super::cachyos::CachyosError> for InstallError {
-    fn from(e: super::cachyos::CachyosError) -> Self {
-        Self::Cachyos(e)
-    }
-}
-impl From<crate::worker::firstboot::FirstbootError> for InstallError {
-    fn from(e: crate::worker::firstboot::FirstbootError) -> Self {
-        Self::Firstboot(e)
-    }
-}
-impl From<crate::shared::swapfile::SwapfileError> for InstallError {
-    fn from(e: crate::shared::swapfile::SwapfileError) -> Self {
-        Self::Swap(e)
-    }
-}
-impl From<crate::shared::resources::ResourceError> for InstallError {
-    fn from(error: crate::shared::resources::ResourceError) -> Self {
-        Self::Resources(error)
-    }
-}
-impl From<crate::model::PlanError> for InstallError {
-    fn from(e: crate::model::PlanError) -> Self {
-        Self::Plan(e)
-    }
-}
+error_conversions!(
+    InstallError,
+    Filesystem(io::Error),
+    Command(CommandError),
+    Configuration(ConfigurationError),
+    Debian(super::debian::DebianError),
+    Rolling(rolling::RollingError),
+    Cachyos(super::cachyos::CachyosError),
+    Firstboot(crate::worker::firstboot::FirstbootError),
+    Swap(crate::shared::swapfile::SwapfileError),
+    Resources(crate::shared::resources::ResourceError),
+    Plan(crate::model::PlanError),
+);
 
 /// No public constructor: extraction requires successful OpenPGP verification
 /// against the pinned release primary, payload SHA512 and selected size.
@@ -307,7 +270,7 @@ pub fn prepare<R: CommandRunner>(
         [filesystem],
         "live-root-filesystem-support",
     )?;
-    if plan.plan().hold != Some(1) {
+    if !plan.plan().is_rescue() {
         super::boot::prepare(manifest.boot_mode, work).map_err(InstallError::Boot)?;
         match plan.plan().target {
             Target::Alpine => {
@@ -362,7 +325,7 @@ pub fn prepare<R: CommandRunner>(
         }
     }
     let stage3 = match &manifest.gentoo_stage3 {
-        _ if plan.plan().hold == Some(1) => None,
+        _ if plan.plan().is_rescue() => None,
         Some(stage) if plan.plan().target == Target::Gentoo => {
             stage.validate().map_err(|_| {
                 InstallError::Invalid("Gentoo stage3 must be official amd64 nomultilib OpenRC")
@@ -431,9 +394,6 @@ pub fn validate_install_options(
 ) -> Result<(), InstallError> {
     let plan = plan.plan();
     plan.validate_install_credentials()?;
-    manifest
-        .validate()
-        .map_err(|_| InstallError::Invalid("invalid deployment manifest"))?;
     if !plan.target.is_automatic() {
         return Err(InstallError::Invalid("automatic target required"));
     }
@@ -442,21 +402,20 @@ pub fn validate_install_options(
             "public-key sources must be resolved on the original host before handoff",
         ));
     }
-    if plan.target == Target::Debian && plan.hold != Some(1) {
-        super::debian::validate_codename(&manifest.debian_codename)?;
-    }
-    if plan.target == Target::Gentoo && plan.hold != Some(1) {
+    if plan.is_rescue() {
         manifest
-            .gentoo_stage3
-            .as_ref()
-            .ok_or(InstallError::Invalid("Gentoo release metadata is missing"))?
             .validate()
-            .map_err(|_| {
-                InstallError::Invalid("Gentoo stage3 must be official amd64 nomultilib OpenRC")
-            })?;
-    }
-    if plan.hold != Some(1) {
+            .map_err(|_| InstallError::Invalid("invalid deployment manifest"))?;
+    } else {
+        // Network validation includes the full manifest and any stage3 identity.
         crate::shared::network::validate_network_policy(plan, manifest)?;
+        match plan.target {
+            Target::Debian => super::debian::validate_codename(&manifest.debian_codename)?,
+            Target::Gentoo if manifest.gentoo_stage3.is_none() => {
+                return Err(InstallError::Invalid("Gentoo release metadata is missing"));
+            }
+            _ => {}
+        }
     }
     if let Some(path) = &plan.frpc_config {
         if path != "/configs/frpc.toml" {
@@ -2259,8 +2218,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    crate::command::target_command(program, args, phase)
-        .env("LC_ALL", "C")
+    install_env(crate::command::target_command(program, args, phase))
+}
+fn install_env(spec: CommandSpec) -> CommandSpec {
+    spec.env("LC_ALL", "C")
         .env("DEBIAN_FRONTEND", "noninteractive")
 }
 pub(crate) fn checked<R, I, S>(
@@ -2290,9 +2251,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let mut values = vec![root.as_os_str().to_owned()];
-    values.extend(args.into_iter().map(|s| s.as_ref().to_owned()));
-    command("chroot", values, phase)
+    install_env(crate::command::target_chroot(root, args, phase))
 }
 fn chroot_checked<R, I, S>(
     runner: &mut R,

@@ -96,41 +96,32 @@ impl fmt::Display for HandoffError {
     }
 }
 impl std::error::Error for HandoffError {}
-impl From<io::Error> for HandoffError {
-    fn from(error: io::Error) -> Self {
-        Self::Filesystem(error)
-    }
-}
-impl From<CommandError> for HandoffError {
-    fn from(error: CommandError) -> Self {
-        Self::Command(error)
-    }
-}
-impl From<ResourceError> for HandoffError {
-    fn from(error: ResourceError) -> Self {
-        Self::Resources(error)
-    }
-}
-impl From<lifecycle::LifecycleError> for HandoffError {
-    fn from(error: lifecycle::LifecycleError) -> Self {
-        Self::Lifecycle(error)
-    }
-}
+error_conversions!(
+    HandoffError,
+    Filesystem(io::Error),
+    Command(CommandError),
+    Resources(ResourceError),
+    Lifecycle(lifecycle::LifecycleError),
+);
 
-/// Offline disk/network inspection. Resource fields are deliberately empty:
-/// this value cannot be encoded or used as an installation deployment.
-pub fn inspect_inventory<R: CommandRunner>(
-    runner: &mut R,
+// Each call observes the current host afresh. Never reuse preview facts for installation.
+fn source_boot(
+    runner: &mut impl CommandRunner,
     plan: &InstallPlan,
-) -> Result<DeploymentManifest, HandoffError> {
-    let mut bounded = crate::command::InspectionRunner(runner);
-    let runner = &mut bounded;
+) -> Result<BootMode, HandoffError> {
     plan.validate()
         .map_err(|_| HandoffError::Invalid("invalid installation plan"))?;
     preflight::collect_host_facts(runner, plan.target).map_err(HandoffError::Preflight)?;
-    let boot_mode =
-        preflight::validate_source_boot(Path::new("/")).map_err(HandoffError::Invalid)?;
-    validate_boot_mode(plan, boot_mode)?;
+    let mode = preflight::validate_source_boot(Path::new("/")).map_err(HandoffError::Invalid)?;
+    validate_boot_mode(plan, mode)?;
+    Ok(mode)
+}
+
+fn source_inventory(
+    runner: &mut impl CommandRunner,
+    plan: &InstallPlan,
+    boot_mode: BootMode,
+) -> Result<DeploymentManifest, HandoffError> {
     let roots = disk::discover_root_disks(runner)
         .map_err(|_| HandoffError::Invalid("cannot bind a unique source root disk"))?;
     let selected = plan
@@ -154,10 +145,38 @@ pub fn inspect_inventory<R: CommandRunner>(
     manifest
         .validate_inventory()
         .map_err(|_| HandoffError::Invalid("unsupported disk or network inventory"))?;
-    if plan.hold != Some(1) {
-        crate::shared::storage::validate_disk_geometry(runner, &manifest.disk.device, boot_mode)
-            .map_err(|_| HandoffError::Invalid("unsupported disk geometry"))?;
-        resources::validate_storage(plan, boot_mode, manifest.disk.size_bytes, None)?;
+    Ok(manifest)
+}
+
+fn check_storage(
+    runner: &mut impl CommandRunner,
+    plan: &InstallPlan,
+    inventory: &DeploymentManifest,
+) -> Result<(), HandoffError> {
+    crate::shared::storage::validate_disk_geometry(
+        runner,
+        &inventory.disk.device,
+        inventory.boot_mode,
+    )
+    .map_err(|_| {
+        HandoffError::Invalid(
+            "disk is read-only or its logical sector size is unsupported for this firmware",
+        )
+    })?;
+    resources::validate_storage(plan, inventory.boot_mode, inventory.disk.size_bytes, None)?;
+    Ok(())
+}
+
+/// Bounded offline preview. Empty release fields keep this inventory ineligible for deployment.
+pub fn inspect_inventory<R: CommandRunner>(
+    runner: &mut R,
+    plan: &InstallPlan,
+) -> Result<DeploymentManifest, HandoffError> {
+    let runner = &mut crate::command::InspectionRunner(runner);
+    let mode = source_boot(runner, plan)?;
+    let manifest = source_inventory(runner, plan, mode)?;
+    if !plan.is_rescue() {
+        check_storage(runner, plan, &manifest)?;
         crate::shared::network::validate_inventory_network_policy(plan, &manifest).map_err(
             |_| HandoffError::Invalid("incompatible inherited network and target policy"),
         )?;
@@ -170,17 +189,12 @@ pub fn discover<R: CommandRunner>(
     runner: &mut R,
     plan: &InstallPlan,
 ) -> Result<HostDeployment, HandoffError> {
-    plan.validate()
-        .map_err(|_| HandoffError::Invalid("invalid installation plan"))?;
     if !plan.target.is_automatic() {
         return Err(HandoffError::Invalid(
             "kexec handoff requires an automatic target or Alpine rescue",
         ));
     }
-    preflight::collect_host_facts(runner, plan.target).map_err(HandoffError::Preflight)?;
-    let boot_mode =
-        preflight::validate_source_boot(Path::new("/")).map_err(HandoffError::Invalid)?;
-    validate_boot_mode(plan, boot_mode)?;
+    let boot_mode = source_boot(runner, plan)?;
     let init_path = fs::read_link("/proc/1/exe")?;
     let init = detect_init(&init_path)?;
     for tool in [
@@ -218,38 +232,16 @@ pub fn discover<R: CommandRunner>(
     let kernel_config = running_kernel_config(runner)?;
     preflight::validate_one_reboot_support(&kernel_config, &disabled, lockdown.as_deref(), true)
         .map_err(HandoffError::Kexec)?;
-    let roots = disk::discover_root_disks(runner)
-        .map_err(|_| HandoffError::Invalid("cannot bind a unique source root disk"))?;
-    let selected = plan
-        .target_disk
-        .as_deref()
-        .map(|path| path.strip_prefix("/dev/").unwrap_or(path));
-    let name = disk::select_root_disk(&roots, selected)
-        .map_err(|_| HandoffError::Invalid("select one whole source root disk explicitly"))?;
-    let device = format!("/dev/{name}");
-    disk::validate_target_disk_path(Path::new(&device))
-        .map_err(|_| HandoffError::Invalid("selected disk is not a block device"))?;
-    let identity = read_disk_identity(runner, &device)?;
-    if !identity.has_binding() {
-        return Err(HandoffError::Invalid(
-            "target disk needs a device identifier or a stable controller slot with a partition-table ID",
-        ));
-    }
-    crate::shared::storage::validate_disk_geometry(runner, &device, boot_mode).map_err(|_| {
-        HandoffError::Invalid(
-            "disk is read-only or its logical sector size is unsupported for this firmware",
-        )
-    })?;
-    resources::validate_storage(plan, boot_mode, identity.size_bytes, None)?;
-    let boot_facts = super::boot_facts::BootFacts::collect(runner, Path::new("/"), &identity)
+    let inventory = source_inventory(runner, plan, boot_mode)?;
+    check_storage(runner, plan, &inventory)?;
+    let boot_facts = super::boot_facts::BootFacts::collect(runner, Path::new("/"), &inventory.disk)
         .map_err(HandoffError::Invalid)?;
     let boot_plan =
         super::boot_facts::BootPlan::new(plan, boot_facts).map_err(HandoffError::Invalid)?;
-    let network = network_for_plan(runner, plan)?;
     let alpine =
         sources::parse_alpine_netboot(&fetch_text(runner, sources::ALPINE_RELEASES_URL)?, "x86_64")
             .map_err(|_| HandoffError::Invalid("invalid official Alpine netboot metadata"))?;
-    let debian_codename = if plan.target == Target::Debian && plan.hold != Some(1) {
+    let debian_codename = if plan.target == Target::Debian && !plan.is_rescue() {
         match sources::parse_debian_release_metadata(&fetch_text(
             runner,
             sources::DEBIAN_RELEASE_URL,
@@ -262,7 +254,7 @@ pub fn discover<R: CommandRunner>(
     } else {
         String::new()
     };
-    let gentoo_stage3 = if plan.target == Target::Gentoo && plan.hold != Some(1) {
+    let gentoo_stage3 = if plan.target == Target::Gentoo && !plan.is_rescue() {
         Some(
             sources::parse_gentoo_stage3(
                 &fetch_text(runner, sources::GENTOO_STAGE3_INDEX_URL)?,
@@ -276,18 +268,16 @@ pub fn discover<R: CommandRunner>(
         None
     };
     let manifest = DeploymentManifest {
-        disk: identity,
-        boot_mode,
-        authorization: String::new(),
         alpine_branch: alpine.branch.clone(),
         debian_codename,
         gentoo_stage3,
-        network,
+        ..inventory
     };
-    manifest
-        .validate()
-        .map_err(|_| HandoffError::Invalid("unsupported disk or network inventory"))?;
-    if plan.hold != Some(1) {
+    if plan.is_rescue() {
+        manifest
+            .validate()
+            .map_err(|_| HandoffError::Invalid("unsupported disk or network inventory"))?;
+    } else {
         crate::shared::network::validate_network_policy(plan, &manifest).map_err(|_| {
             HandoffError::Invalid("incompatible inherited network and target policy")
         })?;
@@ -318,7 +308,7 @@ pub fn confirmation_for_plan<R: CommandRunner>(
     manifest: &DeploymentManifest,
 ) -> Result<String, HandoffError> {
     let disk = &manifest.disk;
-    let action = if plan.hold == Some(1) {
+    let action = if plan.is_rescue() {
         "RESCUE"
     } else if disk.has_device_identifier() {
         "ERASE"
