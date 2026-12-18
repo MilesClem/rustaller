@@ -1812,13 +1812,13 @@ pub fn planned_target(plan: &InstallPlan, manifest: Option<&DeploymentManifest>)
     };
     let kernel = crate::postinstall::required_kernel(plan.target).unwrap_or(UNKNOWN);
     let init = plan.target.init_system().unwrap_or(UNKNOWN);
-    let gentoo = if plan.target == crate::model::Target::Gentoo {
-        format!(
+    let distro_policy = match plan.target {
+        crate::model::Target::Gentoo => format!(
             "Stage3: {}\nABI: amd64, no-multilib (64-bit only)\n",
             crate::host::sources::GENTOO_STAGE3_PREFIX,
-        )
-    } else {
-        String::new()
+        ),
+        crate::model::Target::Arch => "CachyOS packages use guest CPU features. Before installing a movable VM, choose a CPU model supported on every destination. Losing required instructions can prevent boot and SSH.\n".into(),
+        _ => String::new(),
     };
     let root_size = match plan.system.root_size_mib {
         Some(mib) => format!("{mib} MiB"),
@@ -1842,7 +1842,7 @@ pub fn planned_target(plan: &InstallPlan, manifest: Option<&DeploymentManifest>)
             ),
     };
     let target = format!(
-        "Distribution: {}\nInit: {init}\n{gentoo}Kernel package: {kernel} (version determined after installation)\nBootloader: rustaller-boot schema {}\nFirmware: {}\nPartition table: {table}; count: {}\nFAT32: {} MiB at /boot\nRoot: {} at / ({root_size})\nSwapfile: {}; swappiness {}\nHostname: {}\nTimezone: {}\nNetwork: {network}; MTU {}\nIPv6: {}; address preference: {}\nTCP congestion / queue: {} / {}\n{ssh}Profile: {}; tools={}; retain docs={}; cache={}\n",
+        "Distribution: {}\nInit: {init}\n{distro_policy}Kernel package: {kernel} (version determined after installation)\nBootloader: rustaller-boot schema {}\nFirmware: {}\nPartition table: {table}; count: {}\nFAT32: {} MiB at /boot\nRoot: {} at / ({root_size})\nSwapfile: {}; swappiness {}\nHostname: {}\nTimezone: {}\nNetwork: {network}; MTU {}\nIPv6: {}; address preference: {}\nTCP congestion / queue: {} / {}\n{ssh}Profile: {}; tools={}; retain docs={}; cache={}\n",
         plan.target,
         crate::targets::boot::VERSION,
         firmware,
@@ -2057,6 +2057,18 @@ mod tests {
         assert!(value.contains("password=[redacted]"));
         assert!(value.len() < 1024);
     }
+    #[test]
+    fn cpu_migration_caution_applies_only_to_arch_installations() {
+        let mut plan = InstallPlan::new(crate::model::Target::Arch);
+        assert!(planned_target(&plan, None).contains("guest CPU features"));
+        plan.hold = Some(1);
+        assert!(!planned_target(&plan, None).contains("guest CPU features"));
+        assert!(
+            !planned_target(&InstallPlan::new(crate::model::Target::Debian), None)
+                .contains("guest CPU features")
+        );
+    }
+
     #[test]
     fn failed_preflight_keeps_fixed_gentoo_and_ext4_target_settings_visible() {
         let mut plan = InstallPlan::new(crate::model::Target::Gentoo);

@@ -494,7 +494,13 @@ On memory-constrained hosts, use `--memory-mib 1536` (default 3072).
 q35. The internal `rustaller-worker` must sit next to the installer because the
 harness transfers it for typed-plan host inspection and installation.
 Use `--accel kvm` only after verifying nested KVM; the default remains TCG and
-there is no silent fallback. Both settings are recorded in `hardware.txt`.
+there is no silent fallback. `--vcpus N` accepts 1–64 (default 2). The default
+`--cpu-model auto` uses `host` for KVM and `max` for TCG. To test moving an Arch
+installation between these backends, choose a CPU model supported by both, e.g.
+`--cpu-model Broadwell-noTSX`, **before** installing. Check the guest-visible
+ISA on both sides. A v4 userspace can fail before SSH starts on a v3-only CPU.
+`hardware.txt` records the effective CPU model, vCPU count, accelerator and RAM.
+VirtIO Block cases use a dedicated QEMU I/O thread; other buses are unchanged.
 The source seed uses dhcpcd and the private SLIRP DHCP lease (normally
 10.0.2.15/24); cloud-init starts the daemon before preflight. Target plans explicitly
 select SLIRP DNS `10.0.2.3`, so automatic and explicit DNS paths are both tested.

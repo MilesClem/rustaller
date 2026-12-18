@@ -18,7 +18,7 @@ use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
 use rustaller::model::{DEFAULT_ACCOUNT, InstallPlan, Target};
 use rustaller::postinstall::required_kernel;
 
-const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)
+const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --cpu-model MODE   auto|Broadwell-noTSX (auto uses host on KVM, max on TCG)\n  --vcpus N          Guest CPU count (1-64; default 2)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)
   --machine MODE      pc|q35 (default q35)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|user|alternating (default root)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -169,7 +169,10 @@ impl DiskBus {
     }
     fn attach(self, command: &mut Command, serial: &str, machine: &str) -> Result<(), String> {
         let model = match self {
-            Self::VirtioBlk => "virtio-blk-pci",
+            Self::VirtioBlk => {
+                command.args(["-object", "iothread,id=diskio"]);
+                "virtio-blk-pci,iothread=diskio"
+            }
             Self::VirtioScsi => {
                 command.args(["-device", "virtio-scsi-pci,id=storage"]);
                 "scsi-hd,bus=storage.0"
@@ -209,6 +212,8 @@ impl Options {
                 flag.as_str(),
                 "--tools"
                     | "--accel"
+                    | "--cpu-model"
+                    | "--vcpus"
                     | "--memory-mib"
                     | "--output"
                     | "--firmware"
@@ -265,6 +270,29 @@ impl Options {
             ));
         }
         Ok(path)
+    }
+    fn cpu_model(&self, accel: &str) -> Result<&'static str, String> {
+        match self
+            .values
+            .get("--cpu-model")
+            .map(String::as_str)
+            .unwrap_or("auto")
+        {
+            "auto" if accel == "kvm" => Ok("host"),
+            "auto" => Ok("max"),
+            "Broadwell-noTSX" => Ok("Broadwell-noTSX"),
+            _ => Err("cpu-model must be auto or Broadwell-noTSX".into()),
+        }
+    }
+    fn vcpus(&self) -> Result<u8, String> {
+        self.values
+            .get("--vcpus")
+            .map(String::as_str)
+            .unwrap_or("2")
+            .parse::<u8>()
+            .ok()
+            .filter(|n| (1..=64).contains(n))
+            .ok_or_else(|| "vcpus must be 1-64".into())
     }
     fn firmware(&self) -> Result<Vec<Firmware>, String> {
         match self
@@ -364,6 +392,8 @@ impl Options {
 struct Tools {
     root: PathBuf,
     accel: String,
+    cpu_model: &'static str,
+    vcpus: u8,
     memory_mib: String,
     machine: String,
 }
@@ -390,9 +420,9 @@ impl Tools {
                 "tcg,thread=multi"
             },
             "-cpu",
-            if self.accel == "kvm" { "host" } else { "max" },
+            self.cpu_model,
             "-smp",
-            "2",
+            &self.vcpus.to_string(),
             "-m",
             &self.memory_mib,
             "-display",
@@ -440,6 +470,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let tools = Tools {
         root: options.path("--tools")?,
         accel: accel.to_owned(),
+        cpu_model: options.cpu_model(accel)?,
+        vcpus: options.vcpus()?,
         memory_mib: memory_mib.to_string(),
         machine: options
             .values
@@ -892,9 +924,11 @@ fn install_case(
     write_private(
         &case.join("hardware.txt"),
         format!(
-            "accelerator={}\nmemory_mib={}\nvcpus=2\nmachine={}\nfirmware={}\ndisk_bus={bus:?}\n",
+            "accelerator={}\ncpu_model={}\nmemory_mib={}\nvcpus={}\nmachine={}\nfirmware={}\ndisk_bus={bus:?}\n",
             tools.accel,
+            tools.cpu_model,
             tools.memory_mib,
+            tools.vcpus,
             tools.machine,
             mode.label()
         )
@@ -1112,6 +1146,11 @@ fn install_case(
             ));
         }
         let serial = read_log(&case.join("serial.log"));
+        if let Some(reason) = boot_failure(&serial) {
+            let _ = dispatch.kill();
+            let _ = dispatch.wait();
+            return Err(reason.into());
+        }
         let live_probe_interval = Duration::from_secs(if live_authenticated { 10 } else { 2 });
         if last_live_log.elapsed() >= live_probe_interval && serial.contains("RUSTALLER_LIVE_START")
         {
@@ -1275,8 +1314,8 @@ fn install_case(
         let _ = destination.capture_root(&["reboot"], Duration::from_secs(15));
         let mut rebooted = false;
         while Instant::now() < deadline {
-            if read_log(&case.join("serial.log")).contains("Kernel panic - not syncing:") {
-                return Err("kernel update reboot panicked; see serial.log".into());
+            if let Some(reason) = boot_failure(&read_log(&case.join("serial.log"))) {
+                return Err(format!("kernel update reboot: {reason}"));
             }
             if guest.child.try_wait().map_err(|e| e.to_string())?.is_some() {
                 break;
@@ -2399,6 +2438,20 @@ fn write_private(path: &Path, data: &[u8]) -> Result<(), String> {
         .write_all(data)
         .map_err(|e| e.to_string())
 }
+fn boot_failure(serial: &str) -> Option<&'static str> {
+    let (before, _) = serial.split_once("Kernel panic - not syncing:")?;
+    if before
+        .lines()
+        .any(|line| line.contains("init[1] trap invalid opcode"))
+    {
+        Some(
+            "PID 1 hit an illegal instruction; compare guest CPU features with the installed userspace ISA (see serial.log and hardware.txt)",
+        )
+    } else {
+        Some("guest kernel panicked; see serial.log")
+    }
+}
+
 fn read_log(path: &Path) -> String {
     // Firmware/kernel console writes can interleave inside UTF-8 sequences.
     // Keep the raw file as evidence, but never discard every ASCII stage marker
@@ -2447,9 +2500,12 @@ mod tests {
     #[test]
     fn qemu_acceleration_and_memory_are_explicit() {
         for (accel, expected, cpu) in [("tcg", "tcg,thread=multi", "max"), ("kvm", "kvm", "host")] {
+            let options = Options::parse(&["install".into()]).unwrap();
             let tools = Tools {
                 root: "/unused".into(),
                 accel: accel.into(),
+                cpu_model: options.cpu_model(accel).unwrap(),
+                vcpus: options.vcpus().unwrap(),
                 memory_mib: "1536".into(),
                 machine: "q35".into(),
             };
@@ -2457,8 +2513,44 @@ mod tests {
             let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
             assert!(args.windows(2).any(|a| a == ["-accel", expected]));
             assert!(args.windows(2).any(|a| a == ["-cpu", cpu]));
+            assert!(args.windows(2).any(|a| a == ["-smp", "2"]));
             assert!(args.windows(2).any(|a| a == ["-m", "1536"]));
         }
+    }
+
+    #[test]
+    fn vm_cpu_profile_is_explicit_and_rejects_qemu_option_injection() {
+        let mut options = Options::parse(&[
+            "install".into(),
+            "--cpu-model".into(),
+            "Broadwell-noTSX".into(),
+            "--vcpus".into(),
+            "3".into(),
+        ])
+        .unwrap();
+        for accel in ["kvm", "tcg"] {
+            assert_eq!(options.cpu_model(accel).unwrap(), "Broadwell-noTSX");
+        }
+        assert_eq!(options.vcpus().unwrap(), 3);
+        for invalid in ["0", "65", "-1", "2,sockets=1"] {
+            options.values.insert("--vcpus".into(), invalid.into());
+            assert!(options.vcpus().is_err());
+        }
+        options
+            .values
+            .insert("--cpu-model".into(), "host,+avx512f".into());
+        assert!(options.cpu_model("kvm").is_err());
+    }
+
+    #[test]
+    fn boot_panic_stops_ssh_polling_without_exposing_raw_serial_data() {
+        let trap = "traps: init[1] trap invalid opcode in ld-linux-x86-64.so.2";
+        let panic = "Kernel panic - not syncing: Attempted to kill init!";
+        assert_eq!(boot_failure(trap), None);
+        assert!(boot_failure(panic).unwrap().contains("kernel panicked"));
+        let message = boot_failure(&format!("{trap}\n{panic}")).unwrap();
+        assert!(message.contains("CPU features"));
+        assert!(!message.contains("ld-linux"));
     }
 
     #[test]
@@ -2549,6 +2641,14 @@ mod tests {
                 .map(|s| s.to_str().unwrap())
                 .collect::<Vec<_>>();
             assert!(args.iter().any(|arg| arg.starts_with(controller)));
+            assert_eq!(
+                args.contains(&"iothread,id=diskio"),
+                bus == DiskBus::VirtioBlk
+            );
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("iothread=diskio")),
+                bus == DiskBus::VirtioBlk
+            );
             assert!(args.iter().any(|arg| arg.contains("serial=test-serial")));
         }
         options

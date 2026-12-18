@@ -68,7 +68,13 @@ CachyOS repository availability, signed databases and packages, and the
 dependency solution must validate. Repository selection uses the CPU features
 available inside the guest. The baseline repository supports guests that lack
 x86-64-v3. Verified x86-64-v3 and v4 can use their corresponding repositories.
-Zen-specific repositories are excluded. Updating Arch uses a native full package
+Zen-specific repositories are excluded. If the VM may migrate, configure a CPU
+model supported on every destination **before installation**. Moving from a v4
+CPU to a v3-only CPU can cause an illegal instruction in the dynamic loader
+before SSH starts. Changing the repository list alone cannot downgrade installed
+binaries. Restore compatible CPU features to recover access.
+
+Updating Arch uses a native full package
 transaction so the server kernel, modules and initramfs stay in sync.
 The initial installation completes this transaction before reboot. The optional
 maintenance unit runs only when explicitly requested with
