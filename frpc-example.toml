@@ -1,0 +1,12 @@
+# Replace the documentation-only address and token with your own frps settings.
+# Keep this file private with mode 0600. The tunnel is optional for SSH access.
+serverAddr = "192.0.2.10"
+serverPort = 7000
+auth.token = "CHANGE_ME"
+
+[[proxies]]
+name = "ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 2222

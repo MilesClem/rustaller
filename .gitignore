@@ -1,0 +1,42 @@
+# Build output
+/target/
+**/target/
+/debug/
+/dist/
+/artifacts/
+*.rs.bk
+*.pdb
+*.trim-tmp
+rustc-ice-*.txt
+mutants.out*/
+
+# Private VM runs, inventories and session notes
+/docs/evidence/
+/docs/SESSION-*.md
+/docs/ACCEPTANCE-*.md
+/docs/VERIFICATION-*.md
+/logs/
+*.log
+*.qcow2
+*.img
+*.iso
+*.pcap*
+*.bundle
+
+# Local configuration, credentials and deployment data
+.env
+.env.*
+.ssh/
+id_rsa*
+id_ecdsa*
+id_ed25519*
+authorized_keys*
+known_hosts*
+*.pub
+*.key
+*.pem
+*.p12
+*.pfx
+frpc.toml
+*.plan
+*.manifest
