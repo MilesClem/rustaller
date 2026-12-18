@@ -188,7 +188,7 @@ pub fn prepare_swapfile<R: CommandRunner>(
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str("/swapfile none swap defaults 0 0\n");
+        text.push_str(super::storage::SWAP_ENTRY);
         if let Err(e) = atomic_replace(&fstab, text.as_bytes(), 0o644) {
             let _ = fs::remove_file(&destination);
             return Err(e.into());

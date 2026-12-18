@@ -27,6 +27,58 @@ mod live_storage {
     }
 
     #[test]
+    fn final_fstab_must_describe_the_exact_planned_mounts() {
+        use rustaller::config::RootFilesystem;
+        use rustaller::shared::storage::{render_fstab, verify_target_fstab};
+        for (mode, disk, gib) in [
+            (BootMode::Bios, "vda", 30),
+            (BootMode::Bios, "sda", 512),
+            (BootMode::Bios, "nvme0n1", 3072),
+            (BootMode::Efi, "vda", 30),
+        ] {
+            for fs in [RootFilesystem::Ext4, RootFilesystem::Xfs] {
+                let mut plan = InstallPlan::new(Target::Debian);
+                plan.system.root_filesystem = fs;
+                let plan = validate_live_plan_with_uid(
+                    plan,
+                    "x86_64",
+                    4096,
+                    rustaller::RUNTIME_VERSION,
+                    0,
+                )
+                .unwrap();
+                let layout = DiskLayout::new(&plan, disk, mode, gib * 1024_u64.pow(3)).unwrap();
+                let verify =
+                    |s: &str, swap| verify_target_fstab(&layout, "abcd-1234", "5678-EF01", swap, s);
+                let base = render_fstab(&layout, "abcd-1234", "5678-EF01").unwrap();
+                let with_swap = format!("{base}/swapfile none swap defaults 0 0\n");
+                verify(&base, false).unwrap();
+                verify(&with_swap, true).unwrap();
+                verify(
+                    &format!("# generated\n\n{}", base.replace(' ', "\t")),
+                    false,
+                )
+                .unwrap();
+                assert!(verify(&base, true).is_err());
+                for bad in [
+                    String::new(),
+                    with_swap,
+                    base.repeat(2),
+                    base.replace("abcd-1234", "abcd-1235"),
+                    base.replace("5678-EF01", "5678-EF02"),
+                    base.replace("/boot", "/boot/efi"),
+                    base.replace("vfat", "ext4"),
+                    base.replace("defaults", "noauto"),
+                    base.replace("0 2", "0 0"),
+                    base.replace("UUID=abcd-1234", "/dev/vda1"),
+                ] {
+                    assert!(verify(&bad, false).is_err());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn xfs_format_disables_features_unsupported_by_older_target_kernels() {
         let layout = layout(Target::Debian, BootMode::Bios, 40_000_000_000, "vda");
         let mut runner =

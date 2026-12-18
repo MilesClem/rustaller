@@ -622,6 +622,12 @@ erasure. It checks kernel device numbers, disk sequence, partition geometry,
 writability, mounts, active swap and block holders. Formatting and mounts also
 check partition parentage against the bound kernel disk. BIOS embedding checks
 the opened block descriptor against the bound kernel disk sequence.
+At the end of installation, before unmounting, Live checks the partition
+geometry and mounts again, probes both UUIDs directly and verifies the final
+`/etc/fstab` against the generated root, FAT32 `/boot` and optional swapfile
+entries. A mismatch prevents the final reboot. `RUSTALLER_FSTAB_VERIFIED`
+reports only the table type, partition count, filesystems and swapfile policy.
+This check applies to the fresh target, not the previous system's fstab.
 Only Linux x86_64 and supported firmware/kexec environments pass preflight.
 
 Live must be the private Alpine memory environment. Target operations use an

@@ -432,6 +432,26 @@ fn install_mounted<R: CommandRunner>(
     install::configure(
         runner, root, plan, manifest, assets, layout, &root_uuid, &efi_uuid, devices,
     )?;
+    // Package hooks may have changed boot files or fstab since initial setup.
+    // Recheck the bound partitions and read UUIDs directly, not from a cache.
+    layout.verify_mounts(root)?;
+    if filesystem_uuid(runner, &layout.root_partition())? != root_uuid
+        || filesystem_uuid(runner, &layout.boot_partition())? != efi_uuid
+    {
+        return Err(LiveInstallError::Invalid(
+            "target filesystem identity changed during installation",
+        ));
+    }
+    let fstab = crate::shared::configure::read_config(&root.join("etc/fstab"))
+        .map_err(|_| LiveInstallError::Invalid("cannot safely read final target fstab"))?;
+    let swap = plan.plan().system.swap.size_mib.is_some();
+    crate::shared::storage::verify_target_fstab(layout, &root_uuid, &efi_uuid, swap, &fstab)?;
+    announce(&format!(
+        "RUSTALLER_FSTAB_VERIFIED table={} partitions={} root={} boot=vfat swapfile={swap}",
+        layout.table(),
+        layout.partitions().len(),
+        layout.root_filesystem().as_str()
+    ));
     Ok(())
 }
 
@@ -850,7 +870,7 @@ fn filesystem_uuid<R: CommandRunner>(
     let text = capture(
         runner,
         "blkid",
-        ["-s", "UUID", "-o", "value", device],
+        ["-p", "-s", "UUID", "-o", "value", "--", device],
         "read-new-filesystem-uuid",
     )?;
     let text = text.trim();

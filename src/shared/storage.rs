@@ -15,6 +15,7 @@ use std::{
 pub enum StorageError {
     InvalidDisk,
     InvalidUuid,
+    InvalidFstab,
     UnsupportedGeometry,
     InsufficientRootSpace,
     RescuePlan,
@@ -35,6 +36,7 @@ impl std::fmt::Display for StorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::InvalidUuid => f.write_str("Invalid filesystem UUID"),
+            Self::InvalidFstab => f.write_str("Final target fstab differs from the planned root, boot or swap entries"),
             Self::InvalidDisk => f.write_str("Invalid Live target disk or size"),
             Self::InsufficientRootSpace => f.write_str("Root must have at least 512 MiB after boot partitions; this is a formatting floor, not a distro installation size guarantee"),
             Self::UnsupportedGeometry => f.write_str("Target disk must be writable with 512-byte sectors, or 4096-byte sectors under UEFI; unknown geometry and BIOS on 4Kn are unsupported"),
@@ -432,6 +434,41 @@ pub fn render_fstab(
         filesystem.as_str()
     ))
 }
+pub(crate) const SWAP_ENTRY: &str = "/swapfile none swap defaults 0 0\n";
+
+/// Check only the fresh target that Rustaller owns. A provider's source fstab
+/// may legitimately use LABEL, a different layout, or removable media.
+pub fn verify_target_fstab(
+    layout: &DiskLayout,
+    root_uuid: &str,
+    boot_uuid: &str,
+    swap: bool,
+    contents: &str,
+) -> Result<(), StorageError> {
+    let mut expected = render_fstab(layout, root_uuid, boot_uuid)?;
+    if swap {
+        expected.push_str(SWAP_ENTRY);
+    }
+    let mut entries = contents.lines().filter(|line| {
+        let line = line.trim_start_matches([' ', '\t']);
+        !line.is_empty() && !line.starts_with('#')
+    });
+    for required in expected.lines() {
+        let entry = entries.next().ok_or(StorageError::InvalidFstab)?;
+        if !entry
+            .split([' ', '\t'])
+            .filter(|v| !v.is_empty())
+            .eq(required.split_ascii_whitespace())
+        {
+            return Err(StorageError::InvalidFstab);
+        }
+    }
+    if entries.next().is_some() {
+        return Err(StorageError::InvalidFstab);
+    }
+    Ok(())
+}
+
 fn valid_disk_name(disk: &str) -> bool {
     disk.as_bytes()
         .first()
