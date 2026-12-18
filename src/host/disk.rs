@@ -251,6 +251,37 @@ pub(crate) fn read_sysfs_identifier(path: &Path) -> io::Result<String> {
     Ok(value.to_owned())
 }
 
+/// Some virtio-scsi devices expose only a vendor-specific designator. Linux's
+/// SCSI wwid attribute returns EINVAL for that format. Accept only a complete,
+/// single ASCII logical-unit designator, never an arbitrary VPD byte string.
+pub(crate) fn scsi_vendor_serial(sysfs: &Path) -> io::Result<String> {
+    use std::io::Read;
+    let device = sysfs.join("device");
+    if fs::canonicalize(device.join("subsystem"))? != Path::new("/sys/bus/scsi") {
+        return Err(io::Error::other("unrecognized disk WWID error"));
+    }
+    let mut page = Vec::new();
+    fs::File::open(device.join("vpd_pg83"))?
+        .take(4 + 4 + 255 + 1)
+        .read_to_end(&mut page)?;
+    vendor_serial(&page).map(str::to_owned)
+}
+
+fn vendor_serial(page: &[u8]) -> io::Result<&str> {
+    let invalid = || io::Error::other("unsupported SCSI device identification page");
+    let [0, 0x83, hi, lo, 2, 0, 0, len, value @ ..] = page else {
+        return Err(invalid());
+    };
+    if usize::from(u16::from_be_bytes([*hi, *lo])) != value.len() + 4
+        || usize::from(*len) != value.len()
+        || value.is_empty()
+        || !value.iter().all(u8::is_ascii_graphic)
+    {
+        return Err(invalid());
+    }
+    std::str::from_utf8(value).map_err(|_| invalid())
+}
+
 pub(crate) fn partition_geometry(sysfs: &Path) -> io::Result<Option<(u32, u64, u64)>> {
     let number = match read_sysfs_number(&sysfs.join("partition")) {
         Ok(number) => number,
@@ -515,6 +546,34 @@ fn valid_disk_name(name: &str) -> bool {
 #[cfg(test)]
 mod binding_tests {
     use super::*;
+
+    #[test]
+    fn scsi_vendor_id_requires_one_complete_ascii_lun_designator() {
+        let page = b"\0\x83\0\x08\x02\0\0\x04test";
+        assert_eq!(vendor_serial(page).unwrap(), "test");
+        for end in 0..page.len() {
+            assert!(vendor_serial(&page[..end]).is_err());
+        }
+        for (index, bad) in [
+            (0, 1),
+            (1, 0x80),
+            (2, 1),
+            (3, 9),
+            (4, 1),
+            (5, 0x10),
+            (5, 3),
+            (6, 1),
+            (7, 3),
+            (8, 0),
+            (9, 0xff),
+        ] {
+            let mut invalid = *page;
+            invalid[index] = bad;
+            assert!(vendor_serial(&invalid).is_err());
+        }
+        assert!(vendor_serial(b"\0\x83\0\x04\x02\0\0\0").is_err());
+        assert!(vendor_serial(b"\0\x83\0\x0a\x02\0\0\x01a\x02\0\0\x01b").is_err());
+    }
 
     #[test]
     fn topology_discards_linux_enumeration_and_distinguishes_ports() {

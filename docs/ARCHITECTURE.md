@@ -98,6 +98,13 @@ configuration if the corresponding payload and modules are still intact.
 The installed boot-update contract and firmware TOML format are independent of
 the installation plan schema.
 
+The static x86-64 musl worker and boot-update helper compare public kernel and
+initramfs copies in 64 KiB buffers. On systems reporting usable AVX2, the bulk
+comparison processes 128 bytes at a time with unaligned vector loads. Short
+buffers, tails and unsupported platforms use slice equality. This optimization
+is not constant-time and must not handle secrets. SHA-256 integrity records,
+file identity checks, sync and firmware loader behavior are unchanged.
+
 `host/inspect.rs` collects typed optional system, memory, virtualization, storage,
 firmware and network facts independently of installation authorization.
 `host/inspect_cpu.rs` isolates CPU topology and psABI classification. The TUI

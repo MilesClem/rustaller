@@ -396,8 +396,17 @@ pub(crate) fn observe_disk<R: CommandRunner>(
     let [size, mut serial, wwn] = parse_disk_properties(&properties)?;
     let partition_table_id = probe_partition_table_id(runner, device)?;
     let mut wwid = disk::read_sysfs_identifier(&sysfs.join("wwid"))?;
+    let mut vpd_serial = None;
     if wwid.is_empty() {
-        wwid = disk::read_sysfs_identifier(&sysfs.join("device/wwid"))?;
+        match disk::read_sysfs_identifier(&sysfs.join("device/wwid")) {
+            Ok(id) => wwid = id,
+            Err(e) if e.raw_os_error() == Some(libc::EINVAL) => {
+                let id = disk::scsi_vendor_serial(sysfs)?;
+                check_vpd_serial(&id, &serial)?;
+                vpd_serial = Some(id);
+            }
+            Err(e) => return Err(e.into()),
+        }
     }
     let nsid = disk::read_sysfs_identifier(&sysfs.join("nsid"))?;
     let namespace_id = if !nsid.is_empty()
@@ -418,6 +427,10 @@ pub(crate) fn observe_disk<R: CommandRunner>(
             break;
         }
     }
+    if let Some(id) = vpd_serial {
+        check_vpd_serial(&id, &serial)?;
+        serial = id;
+    }
     if kernel != disk::KernelDisk::read(Path::new(device))?
         || partitions != kernel.partitions()?
         || size.parse::<u64>().ok() != Some(kernel.size_bytes)
@@ -429,7 +442,11 @@ pub(crate) fn observe_disk<R: CommandRunner>(
     let identity = DiskIdentity {
         device: device.into(),
         size_bytes: kernel.size_bytes,
-        serial: usable_serial(serial),
+        serial: if serial_is_usable(&serial) {
+            serial
+        } else {
+            String::new()
+        },
         wwn: if !nsid.is_empty() {
             // A controller serial can describe multiple NVMe namespaces.
             // Use a real namespace identifier and the namespace topology.
@@ -533,16 +550,20 @@ fn parse_disk_properties(text: &str) -> Result<[String; 3], HandoffError> {
     Ok(values)
 }
 
-fn usable_serial(value: String) -> String {
-    if value.eq_ignore_ascii_case("unknown")
-        || value.eq_ignore_ascii_case("none")
-        || value.eq_ignore_ascii_case("n/a")
-        || value.bytes().all(|b| b == b'0')
-    {
-        String::new()
-    } else {
-        value
+fn check_vpd_serial(id: &str, observed: &str) -> Result<(), HandoffError> {
+    if (!observed.is_empty() && observed != id) || !serial_is_usable(id) {
+        return Err(HandoffError::Invalid(
+            "missing or conflicting SCSI identity",
+        ));
     }
+    Ok(())
+}
+
+fn serial_is_usable(value: &str) -> bool {
+    !value.eq_ignore_ascii_case("unknown")
+        && !value.eq_ignore_ascii_case("none")
+        && !value.eq_ignore_ascii_case("n/a")
+        && value.bytes().any(|b| b != b'0')
 }
 
 fn normalize_hardware_id(value: &str) -> String {
@@ -1777,6 +1798,16 @@ mod tests {
     }
     fn out(status: i32, text: &str) -> CommandOutput {
         CommandOutput::new(Some(status), text.as_bytes().to_vec(), vec![])
+    }
+
+    #[test]
+    fn scsi_vendor_serial_cannot_override_a_conflicting_identity() {
+        assert!(check_vpd_serial("vm-disk", "").is_ok());
+        assert!(check_vpd_serial("vm-disk", "vm-disk").is_ok());
+        assert!(check_vpd_serial("vm-disk", "different").is_err());
+        for invalid in ["", "unknown", "00000", "None", "n/a"] {
+            assert!(check_vpd_serial(invalid, "").is_err());
+        }
     }
 
     #[test]

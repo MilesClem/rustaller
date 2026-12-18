@@ -381,7 +381,14 @@ fn parse_ipv4_routes(
         {
             continue;
         }
-        if let Some(gateway) = gateway(pair[1]) {
+        // RFC 3442: a zero router means directly connected, not "via 0.0.0.0".
+        // A /32 guest may need host routes to both its gateway and DHCP server.
+        // Never turn an unspecified router into a directly connected default.
+        let direct_host =
+            pair[1] == "0.0.0.0" && destination.strip_suffix("/32").and_then(gateway).is_some();
+        if let Some(gateway) =
+            gateway(pair[1]).or_else(|| direct_host.then_some(Ipv4Addr::UNSPECIFIED))
+        {
             routes.push(LeaseRoute {
                 destination,
                 gateway,
@@ -500,6 +507,27 @@ fn route<R: CommandRunner>(
     interface: &str,
     route: &LeaseRoute,
 ) -> Result<(), InitrdNetworkError> {
+    if route.gateway.is_unspecified() {
+        return checked(
+            runner,
+            "ip",
+            [
+                "-4",
+                "route",
+                operation,
+                &route.destination,
+                "dev",
+                interface,
+                "scope",
+                "link",
+                "metric",
+                ROUTE_METRIC,
+                "proto",
+                ROUTE_PROTOCOL,
+            ],
+            "live-dhcp-lease-route",
+        );
+    }
     checked(
         runner,
         "ip",
@@ -668,6 +696,51 @@ pub fn run_dhcp_event<R: CommandRunner>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn point_to_point_dhcp_retains_direct_host_routes_without_a_direct_default() {
+        use crate::command::{CommandOutput, MockRunner};
+        let offer = "192.0.2.1/32 0.0.0.0 192.0.2.2/32 0.0.0.0 0.0.0.0/0 192.0.2.1";
+        let routes = parse_ipv4_routes("", offer, true).unwrap();
+        assert_eq!(routes.len(), 3);
+        assert_eq!(routes[2].gateway, Ipv4Addr::new(192, 0, 2, 1));
+        assert_eq!(parse_ipv4_routes("", offer, false).unwrap(), routes[..2]);
+        let mut runner =
+            MockRunner::new((0..2).map(|_| CommandOutput::new(Some(0), vec![], vec![])));
+        for op in ["replace", "del"] {
+            route(&mut runner, op, "eth0", &routes[1]).unwrap();
+            assert_eq!(
+                runner.calls().last().unwrap().args,
+                [
+                    "-4",
+                    "route",
+                    op,
+                    "192.0.2.2/32",
+                    "dev",
+                    "eth0",
+                    "scope",
+                    "link",
+                    "metric",
+                    ROUTE_METRIC,
+                    "proto",
+                    ROUTE_PROTOCOL
+                ]
+            );
+        }
+        for bad in [
+            "0.0.0.0/0",
+            "0.0.0.0/32",
+            "127.0.0.1/32",
+            "224.0.0.1/32",
+            "192.0.2.0/24",
+        ] {
+            assert!(
+                parse_ipv4_routes("", &format!("{bad} 0.0.0.0"), true)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
 
     #[test]
     fn lease_subnet_and_default_options_follow_native_protocol_rules() {

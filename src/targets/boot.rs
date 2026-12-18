@@ -1,5 +1,8 @@
 //! Installation and maintenance of native Linux boot generations on UUID-bound FAT32.
 //! Both firmware paths consume the same versioned TOML and verified artifacts.
+#[path = "boot_compare.rs"]
+mod compare;
+
 use super::packages::BootDriverPolicy;
 use crate::command::{CommandInput, CommandRunner, CommandSpec, capture_checked};
 use crate::model::{BootMode, Target};
@@ -1025,7 +1028,7 @@ fn equal_source(source: &Source, saved: &Path) -> Result<bool> {
             return Ok(b.read(&mut y[..1]).map_err(|e| e.to_string())? == 0);
         }
         b.read_exact(&mut y[..n]).map_err(|e| e.to_string())?;
-        if x[..n] != y[..n] {
+        if !compare::same_bytes(&x[..n], &y[..n]) {
             return Ok(false);
         }
     }
@@ -1422,7 +1425,7 @@ fn copy_generation(source: &Path, destination: &Path, size: u64) -> Result<()> {
         copied
             .read_exact(&mut right[..n])
             .map_err(|e| e.to_string())?;
-        if left[..n] != right[..n] {
+        if !compare::same_bytes(&left[..n], &right[..n]) {
             return Err("boot source changed during refresh".into());
         }
         remaining -= n as u64;

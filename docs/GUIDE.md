@@ -409,8 +409,11 @@ After the root switch, OpenRC supervises one foreground client for each
 requested DHCP family on each MAC. The clients continue renewal and rebinding
 during installation and recovery. The lease hook updates only its own addresses
 and routes. Inherited IPv4 links acquire a default only when the source recorded
-one for that MAC. Explicit DHCPv4 can accept the offered default. The kernel
-handles IPv6 RA and SLAAC independently. DHCPv6 provides address and DNS data.
+one for that MAC. Explicit DHCPv4 can accept the offered default. For cloud
+links with a `/32` lease, Live also honors RFC 3442 unicast host routes with a
+zero next hop as direct links, for example to the DHCP server or gateway. This
+does not authorize a zero-next-hop default route or arbitrary source routes.
+The kernel handles IPv6 RA and SLAAC independently. DHCPv6 provides address and DNS data.
 Automatic Live DNS uses valid DHCP resolvers with the source resolver as a
 fallback. RA-only Live networking uses the source resolver or explicit DNS.
 DHCP events preserve explicit resolver settings. DHCP service diagnostics are
@@ -604,8 +607,12 @@ does not authenticate complete payloads/signatures or prove installation success
 
 The confirmation token binds the action, firmware, target and installation
 parameters to the source disk observations. Normal erasure authorization uses
-a device serial, WWN or NVMe namespace identifier. Stable controller topology
-is also checked when available. If a provider exposes none of these device
+a device serial, WWN or NVMe namespace identifier. Some VirtIO-SCSI disks
+return `EINVAL` for the Linux `device/wwid` attribute. On a verified SCSI device,
+Rustaller then accepts a single complete ASCII vendor-specific logical-unit ID
+from VPD page 0x83 as a serial, not a globally unique WWN. Missing, malformed
+or conflicting evidence on this path stops the installation.
+Stable controller topology is also checked when available. If a provider exposes none of these device
 identifiers, `ERASE-TOPOLOGY` explicitly authorizes reduced confidence using
 the same stable PCI storage endpoint, probed partition-table ID, capacity,
 logical sector size and kernel partition extents. This evidence cannot distinguish
