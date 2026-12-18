@@ -92,6 +92,22 @@ pub struct NetworkInterface {
     pub accept_ra: bool,
 }
 
+impl NetworkInterface {
+    pub(crate) fn from_explicit(name: &str, explicit: &crate::config::ExplicitNetwork) -> Self {
+        Self {
+            name: name.into(),
+            mac: explicit.mac.to_ascii_lowercase(),
+            ipv4_addresses: explicit.ipv4_address.iter().cloned().collect(),
+            ipv4_gateway: explicit.ipv4_gateway.clone(),
+            ipv6_addresses: explicit.ipv6_address.iter().cloned().collect(),
+            ipv6_gateway: explicit.ipv6_gateway.clone(),
+            dhcp4: explicit.dhcp4,
+            dhcp6: explicit.dhcp6,
+            accept_ra: explicit.accept_ra,
+        }
+    }
+}
+
 impl std::fmt::Debug for NetworkInterface {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NetworkInterface")
@@ -185,6 +201,28 @@ impl From<io::Error> for DeploymentError {
 }
 
 impl DeploymentManifest {
+    /// An explicit plan owns all address policy. A kernel rename is fine;
+    /// silently substituting DHCP or another interface is not.
+    pub fn check_explicit_network(
+        &self,
+        plan: &crate::model::InstallPlan,
+    ) -> Result<(), DeploymentError> {
+        if let Some(explicit) = &plan.system.explicit_network {
+            let [nic] = self.network.as_slice() else {
+                return Err(DeploymentError::Invalid(
+                    "explicit network requires exactly one interface",
+                ));
+            };
+            let expected = NetworkInterface::from_explicit(&nic.name, explicit);
+            if *nic != expected {
+                return Err(DeploymentError::Invalid(
+                    "explicit network differs from the approved plan",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), DeploymentError> {
         self.validate_inventory()?;
         let fail = DeploymentError::Invalid;

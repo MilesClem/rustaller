@@ -264,9 +264,24 @@ enters the plan. Back up the private key to the client before erasing its disk.
 ### Rescue, holds and optional settings
 
 - Choose **Rescue: Alpine Live** to enter rescue with SSH without partitioning a
-  disk. It still requires preflight and exact confirmation.
-- **Disk and boot > Hold behavior** can pause after preparation or retain Live
-  after installation for a manual reboot.
+  disk. It still requires preflight and exact confirmation. Its **Network and DNS**
+  page supports the same explicit addresses, DNS, IPv6 policy and MTU as Live
+  installation. Target-only settings (TCP tuning, partitions, swap, profiles)
+  remain unavailable. Rescue cannot be converted into a destructive install.
+- **Disk and boot > Hold behavior** can pause after preparation (`hold=0`),
+  retain Live after installation (`hold=2`), or require a second approval in
+  Live before erasure (`hold=3`). The last option is recommended for remote VPSs.
+  The default remains automatic after the original disk authorization.
+- For `hold=3`, reconnect with the planned SSH key. Verify the Live host key
+  independently, check `ip -br address`, `ip route`, `cat /etc/resolv.conf`, an
+  actual DNS lookup, and `lsblk`. Check that the correct server and disk are
+  selected before proceeding. Wait for `RUSTALLER_WAITING_FOR_APPROVAL` in
+  `rustaller-log`. As root, run `/rustaller-worker approve-erase` **only if**
+  ready to destroy the authorized disk. `/rustaller-worker reset` cancels before
+  erasure. Approval does not replace the original confirmation or disk checks.
+  No approval within 15 minutes of the prompt cancels the installation. This
+  does not reboot the host: use the provider console if SSH is unavailable.
+  A failed boot or network setup cannot be recovered by a timer alone.
 - **Expected firmware** asserts the detected mode; a mismatch is rejected.
 - **Account and SSH > SSH port** and **Resources and logs > FRP configuration**
   configure installation access. Run `rustaller-log` from the Live console or an
@@ -363,8 +378,18 @@ Automatic capture dispatches per Ethernet link.
 | --- | --- |
 | dhcpcd | Active daemon and matching DHCPv4 lease with a supported address-family configuration |
 
-NetworkManager, systemd-networkd, ifupdown/netifrc and wireless association are
-not inspected or inherited. Use an explicit wired Ethernet policy on those hosts.
+Automatic inheritance does not inspect NetworkManager, systemd-networkd,
+ifupdown/netifrc or wireless association. Use an explicit wired Ethernet policy
+on those hosts. **Network and DNS > Import verified ifupdown static IPv4 + DNS**
+is a separate, opt-in shortcut for a simple single Ethernet uplink. It compares
+`/etc/network/interfaces`, `/run/network/ifstate`, link state, one global IPv4
+address, gateway, routing tables and rules. It accepts one static stanza with
+CIDR or a contiguous dotted mask, a gateway inside the prefix, and 1–3 IPv4
+nameservers in a regular `resolv.conf`. It rejects hooks, includes, extra
+interfaces, DHCP, global IPv6, unsupported resolver syntax and `/31` or `/32`
+links. The import never executes the configuration or edits the source, and
+will not replace existing draft overrides. Review the imported explicit values
+in the editors. Repeat import separately in the rescue and install drafts.
 
 Conflicting ownership, custom DHCP identities, VPNs, tunnels, bridges, bonds,
 policy routing and unsupported address combinations require an explicit Ethernet
@@ -385,7 +410,11 @@ MAC-bound interface stanza per link, with independent static/DHCPv4/DHCPv6/RA
 policy. Static DNS writes `/etc/resolv.conf` and disables the dhcpcd resolver
 hook; automatic DNS remains under dhcpcd ownership. There is no resolved stub
 symlink or second address manager. MAC-bound udev rules stabilize non-Alpine
-interface names. Alpine's one-shot Rust first-boot repair rewrites the matching
+interface names; systemd targets use final name assignment to protect the
+`dhcpcd@` instance from later udev rules. The MTU hook matches the runtime MAC.
+An explicit policy must agree with the handoff manifest. Live requires a valid
+IPv4 default gateway on a DHCP-only IPv4 uplink even when the source plan
+cannot predict the assigned gateway. Alpine's one-shot Rust first-boot repair rewrites the matching
 `interface` lines in `/etc/dhcpcd.conf` before dhcpcd starts. The bounded exit
 hook applies an optional MTU after native address configuration.
 DHCP/RA address, route and client-identity overrides outside the supported policy

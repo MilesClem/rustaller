@@ -37,7 +37,9 @@ impl Wizard {
                         Action::Open(Page::Installation),
                     );
                     add("New host settings  ›".into(), Action::Open(Page::Host));
-                    add("Network and DNS  ›".into(), Action::Open(Page::Network));
+                }
+                add("Network and DNS  ›".into(), Action::Open(Page::Network));
+                if self.is_automatic() {
                     add("Target swapfile  ›".into(), Action::Open(Page::Swap));
                 }
 
@@ -124,8 +126,14 @@ impl Wizard {
                     Page::IpStack,
                     Page::Mtu,
                 ] {
-                    add(format!("{}  ›", page.title()), Action::Open(page));
+                    if page != Page::Tcp || self.is_automatic() {
+                        add(format!("{}  ›", page.title()), Action::Open(page));
+                    }
                 }
+                add(
+                    "Import verified ifupdown static IPv4 + DNS".into(),
+                    Action::ImportStatic,
+                );
             }
             Page::ExplicitNetwork => {
                 for field in ADDRESS_FIELDS {
@@ -375,11 +383,10 @@ impl Wizard {
     pub fn choices(&self, setting: Setting) -> Vec<&'static str> {
         match setting {
             Setting::Boot => vec!["Auto-detect", "Expect BIOS", "Expect UEFI"],
-            Setting::Hold => vec![
-                "Default behavior",
-                "Wait for confirmation after preparation (hold=0)",
-                "Keep Live environment after installation (hold=2)",
-            ],
+            Setting::Hold => [None, Some(0), Some(2), Some(3)]
+                .into_iter()
+                .map(hold_label)
+                .collect(),
             Setting::Profile => vec![
                 "standard (existing defaults)",
                 "minimal (trim documentation/cache)",
@@ -413,6 +420,7 @@ impl Wizard {
             Setting::Hold => match draft.hold {
                 Some(0) => 1,
                 Some(2) => 2,
+                Some(3) => 3,
                 _ => 0,
             },
             Setting::Profile => usize::from(draft.profile == InstallProfile::Minimal),
@@ -509,6 +517,7 @@ impl Wizard {
                 draft.hold = match index {
                     1 => Some(0),
                     2 => Some(2),
+                    3 => Some(3),
                     _ => None,
                 }
             }

@@ -87,6 +87,15 @@ pub fn run(
                         let result = native_terminal(&mut terminal, &mut reset)?;
                         wizard.tool_complete("Cancel preparation result", result);
                     }
+                    Progress::ImportStatic => {
+                        let result = native_terminal(&mut terminal, || {
+                            rustaller::host::network::import_static_ipv4(
+                                &mut rustaller::command::SystemRunner,
+                            )
+                            .map_err(|error| error.to_string())
+                        })?;
+                        wizard.static_import_complete(result);
+                    }
                     Progress::InspectHost => {
                         let result = native_terminal(&mut terminal, &mut inspect)?;
                         wizard.tool_complete("Read-only host inspection", result);

@@ -405,7 +405,8 @@ pub fn validate_install_options(
     if plan.is_rescue() {
         manifest
             .validate()
-            .map_err(|_| InstallError::Invalid("invalid deployment manifest"))?;
+            .and_then(|()| manifest.check_explicit_network(plan))
+            .map_err(|_| InstallError::Invalid("invalid rescue network or deployment manifest"))?;
     } else {
         // Network validation includes the full manifest and any stage3 identity.
         crate::shared::network::validate_network_policy(plan, manifest)?;

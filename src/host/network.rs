@@ -12,6 +12,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
+mod ifupdown;
+pub use ifupdown::import_static_ipv4;
+
 #[derive(Debug)]
 struct SourcePolicy {
     dhcp4: bool,
@@ -241,17 +244,7 @@ fn collect_explicit_network_at<R: CommandRunner>(
             "wireless interfaces are not supported; use wired Ethernet",
         ));
     }
-    Ok(vec![NetworkInterface {
-        name: link.name.into(),
-        mac: link.mac.to_ascii_lowercase(),
-        ipv4_addresses: explicit.ipv4_address.iter().cloned().collect(),
-        ipv4_gateway: explicit.ipv4_gateway.clone(),
-        ipv6_addresses: explicit.ipv6_address.iter().cloned().collect(),
-        ipv6_gateway: explicit.ipv6_gateway.clone(),
-        dhcp4: explicit.dhcp4,
-        dhcp6: explicit.dhcp6,
-        accept_ra: explicit.accept_ra,
-    }])
+    Ok(vec![NetworkInterface::from_explicit(link.name, explicit)])
 }
 
 fn local_output<R: CommandRunner, const N: usize>(

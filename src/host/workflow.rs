@@ -124,6 +124,11 @@ pub fn run_install_with_worker(
     if let Some(warning) = reduced_identity_warning(plan, &deployment.manifest) {
         println!("{warning}");
     }
+    if plan.requires_live_approval() {
+        println!(
+            "Live will wait up to 15 minutes before disk erasure. Reconnect over SSH, check rustaller-log and verify the disk. Only then run /rustaller-worker approve-erase as root. Timeout leaves Live running with the disk intact."
+        );
+    }
     println!("Confirmation token: {}", deployment.confirmation);
     let confirmation = match provided_confirmation {
         Some(value) => value.to_owned(),

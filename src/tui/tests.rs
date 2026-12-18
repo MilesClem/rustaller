@@ -865,7 +865,7 @@ fn minimal_and_dns_submenus_match_plan_for_all_four_targets() {
 }
 
 #[test]
-fn inactive_dns_and_minimal_overrides_are_not_submitted_or_exposed_for_rescue() {
+fn rescue_rejects_target_overrides_but_can_rehearse_network_policy() {
     let mut wizard = wizard();
     choose(&mut wizard, 0);
     credentials(&mut wizard);
@@ -882,11 +882,78 @@ fn inactive_dns_and_minimal_overrides_are_not_submitted_or_exposed_for_rescue() 
     assert!(wizard.build_plan().is_err());
     {
         choose(&mut wizard, 4);
-        assert!(!wizard.entries().iter().any(|entry| matches!(
-            entry.action,
-            Action::Open(Page::Installation | Page::Network)
-        )));
+        assert!(
+            !wizard
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry.action, Action::Open(Page::Installation)))
+        );
+        open(&mut wizard, Page::Network);
+        assert!(
+            !wizard
+                .entries()
+                .iter()
+                .any(|entry| matches!(entry.action, Action::Open(Page::Tcp)))
+        );
+        assert_eq!(wizard.build_plan().unwrap().system.dns.mode, DnsMode::Auto);
     }
+}
+
+#[test]
+fn checked_static_import_is_private_and_shared_by_rescue_and_install_planning() {
+    use rustaller::config::{DnsConfig, ExplicitNetwork};
+    let source = ExplicitNetwork {
+        mac: "52:54:00:12:34:56".into(),
+        ipv4_address: Some("192.0.2.42/24".into()),
+        ipv4_gateway: Some("192.0.2.1".into()),
+        ..Default::default()
+    };
+    let dns = DnsConfig {
+        mode: DnsMode::Static,
+        servers: vec!["192.0.2.53".parse().unwrap()],
+        ..Default::default()
+    };
+    let mut wizard = wizard();
+    for index in [4, 1] {
+        choose(&mut wizard, index);
+        credentials(&mut wizard);
+        open(&mut wizard, Page::Network);
+        focus(&mut wizard, |action| matches!(action, Action::ImportStatic));
+        assert!(matches!(
+            wizard.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            Progress::ImportStatic
+        ));
+        wizard.static_import_complete(Ok((source.clone(), dns.clone())));
+        let plan = wizard.build_plan().unwrap();
+        assert_eq!(plan.is_rescue(), index == 4);
+        assert_eq!(plan.system.explicit_network.as_ref(), Some(&source));
+        assert_eq!(plan.system.dns, dns);
+        let summary = wizard.summary().join("\n");
+        assert!(!summary.contains("192.0.2."));
+        assert!(!summary.contains(&source.mac));
+        wizard.view = View::Menu;
+        press(&mut wizard, KeyCode::Enter);
+        assert!(wizard.error.contains("overrides"));
+    }
+    set(&mut wizard, Field::NetworkMac, "");
+    assert!(
+        wizard.build_plan().is_err(),
+        "must not silently inherit when the MAC is missing"
+    );
+}
+
+#[test]
+fn live_approval_is_distinct_from_rescue_and_post_install_hold() {
+    let mut wizard = wizard();
+    choose(&mut wizard, 1);
+    credentials(&mut wizard);
+    open(&mut wizard, Page::Boot);
+    wizard.select(Setting::Hold, 3);
+    assert_eq!(wizard.setting_index(Setting::Hold), 3);
+    let plan = wizard.build_plan().unwrap();
+    assert!(plan.requires_live_approval());
+    assert!(!plan.is_rescue());
+    assert!(wizard.summary().join("\n").contains("before erasing"));
 }
 
 #[test]

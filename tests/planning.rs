@@ -121,6 +121,40 @@ fn explicit_network_preserves_independent_family_policy() {
 }
 
 #[test]
+fn rescue_allows_only_live_network_settings_and_hold_three_roundtrips() {
+    let mut selected = plan(Target::Alpine);
+    selected.hold = Some(1);
+    selected.system.explicit_network = Some(ExplicitNetwork {
+        mac: "52:54:00:11:22:33".into(),
+        ipv4_address: Some("192.0.2.42/24".into()),
+        ipv4_gateway: Some("192.0.2.1".into()),
+        ..Default::default()
+    });
+    selected.system.network.mtu = Some(1450);
+    selected.system.network.ipv6 = Ipv6Policy::Disable;
+    selected.system.dns.mode = DnsMode::Static;
+    selected.system.dns.servers = vec!["192.0.2.53".parse().unwrap()];
+    assert_eq!(
+        decode_plan(&encode_plan(&selected).unwrap()).unwrap(),
+        selected
+    );
+    let mut invalid = selected.clone();
+    invalid.system.swap.size_mib = Some(128);
+    assert!(invalid.validate().is_err());
+    invalid = selected.clone();
+    invalid.system.network.fastopen = Some(3);
+    assert!(invalid.validate().is_err());
+    invalid = selected.clone();
+    invalid.system.root_filesystem = RootFilesystem::Ext4;
+    assert!(invalid.validate().is_err());
+    selected.hold = Some(3);
+    let decoded = decode_plan(&encode_plan(&selected).unwrap()).unwrap();
+    assert!(decoded.requires_live_approval() && !decoded.is_rescue());
+    selected.hold = Some(4);
+    assert_eq!(selected.validate(), Err(PlanError::InvalidHold));
+}
+
+#[test]
 fn dns_and_tcp_policies_are_bounded() {
     let mut selected = plan(Target::Debian);
     selected.system.dns.mode = DnsMode::Static;

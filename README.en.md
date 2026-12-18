@@ -71,7 +71,8 @@ accepts only the official `amd64-nomultilib-openrc` stage3.
 
 ## Boundaries
 
-- Automatic source-network inheritance requires a running **dhcpcd wired Ethernet** daemon with a matching lease. Other environments need an explicit MAC-bound policy.
+- Automatic inheritance requires a verified dhcpcd lease on wired Ethernet. **Network and DNS** can explicitly import a matching single-interface ifupdown static IPv4 configuration without converting it to DHCP.
+- For remote installations, rehearse the network in **Rescue: Alpine Live**, then select **Disk and boot → Hold behavior → Require approval in Live**. Reconnect, check disk, routing and DNS, then run `/rustaller-worker approve-erase` as root. After 15 minutes without approval, installation is cancelled and Live remains running without erasure or reboot.
 - Minimal is the default profile; XFS is the default root filesystem, with ext4 available.
 - Automatic installation requires kexec and performs exactly one final reboot after success.
 - **System tools > Cancel installer preparation** cancels a prepared handoff before the source kernel is replaced.

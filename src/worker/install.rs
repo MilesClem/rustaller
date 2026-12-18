@@ -152,12 +152,25 @@ pub fn run_from_files<R: CommandRunner>(
     }
     let assets = preparation?;
     install::start_live_services(runner, &plan)?;
+    let mut interfaces = super::initrd_network::verify_live_network(runner, plan.plan(), &manifest)
+        .map_err(LiveInstallError::Network)?;
+    announce(
+        "RUSTALLER_LIVE_NETWORK_VERIFIED: local checks passed; confirm remote access separately.",
+    );
     if plan.plan().is_rescue() {
         announce("Alpine Live rescue is ready. No disk changes were made.");
         return Ok(InstallOutcome::Rescue);
     }
-    let interfaces = super::initrd_network::verify_live_network(runner, plan.plan(), &manifest)
-        .map_err(LiveInstallError::Network)?;
+    let requires_approval = plan.plan().requires_live_approval();
+    if requires_approval {
+        if !wait_for_approval(&boundary, &interrupts, Duration::from_secs(900))? {
+            announce("Live approval cancelled or timed out. No disk changes were made.");
+            return Ok(InstallOutcome::Rescue);
+        }
+        // Never rely on a lease, interface index or disk observation from before the wait.
+        interfaces = super::initrd_network::verify_live_network(runner, plan.plan(), &manifest)
+            .map_err(LiveInstallError::Network)?;
+    }
     let disk = select_bound_disk(runner, &manifest.disk)?;
     let devices = super::devices::ResolvedLiveDevices::discover(disk, interfaces)
         .map_err(LiveInstallError::Devices)?;
@@ -227,7 +240,9 @@ pub fn run_from_files<R: CommandRunner>(
         ));
     }
     disk.kernel.verify_idle()?;
-    if cancel_if_interrupted(&boundary, &interrupts)? || !boundary.start_erasure()? {
+    if cancel_if_interrupted(&boundary, &interrupts)?
+        || !boundary.start_erasure(requires_approval)?
+    {
         announce("Installation cancelled before the disk erasure boundary.");
         return Ok(InstallOutcome::Rescue);
     }
@@ -296,6 +311,29 @@ pub fn run_from_files<R: CommandRunner>(
         "live-one-final-reboot",
     )?;
     Ok(InstallOutcome::Installed)
+}
+
+fn wait_for_approval(
+    boundary: &LiveBoundary,
+    interrupts: &CommandInterrupts,
+    timeout: Duration,
+) -> Result<bool, LifecycleError> {
+    if !boundary.request_approval()? {
+        return Ok(false);
+    }
+    let deadline = Instant::now() + timeout;
+    announce(
+        "RUSTALLER_WAITING_FOR_APPROVAL: verify SSH and disk in Live. Run /rustaller-worker approve-erase as root within 15 minutes or /rustaller-worker reset to cancel.",
+    );
+    loop {
+        if cancel_if_interrupted(boundary, interrupts)? {
+            return Ok(false);
+        }
+        if boundary.approval_received(Instant::now() >= deadline)? {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
 }
 
 fn cancel_if_interrupted(
@@ -442,6 +480,11 @@ fn install_mounted<R: CommandRunner>(
             "target filesystem identity changed during installation",
         ));
     }
+    crate::shared::network::verify_target_network(root, plan.plan(), manifest)
+        .map_err(InstallError::Configuration)?;
+    announce(
+        "RUSTALLER_TARGET_NETWORK_VERIFIED: configuration matches the plan; first boot and inbound SSH still unverified.",
+    );
     let fstab = crate::shared::configure::read_config(&root.join("etc/fstab"))
         .map_err(|_| LiveInstallError::Invalid("cannot safely read final target fstab"))?;
     let swap = plan.plan().system.swap.size_mib.is_some();

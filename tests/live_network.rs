@@ -99,6 +99,7 @@ struct NetworkRunner {
     calls: Vec<CommandSpec>,
     links: String,
     v6_address: Option<String>,
+    v4_route: String,
     timeout_status: i32,
 }
 
@@ -108,6 +109,7 @@ impl NetworkRunner {
             calls: vec![],
             links: LINKS.into(),
             v6_address: Some(V6.into()),
+            v4_route: "default via 198.51.100.1 dev eth0\n".into(),
             timeout_status: 0,
         }
     }
@@ -146,7 +148,7 @@ impl CommandRunner for NetworkRunner {
                     .as_deref()
                     .map(|value| format!("2: eth0 inet6 {value} scope global\n"))
                     .unwrap_or_default(),
-                ["-4", "route", "show", ..] => "default via 198.51.100.1 dev eth0\n".into(),
+                ["-4", "route", "show", ..] => self.v4_route.clone(),
                 ["-6", "route", "show", ..] => "default via fe80::1 dev eth0\n".into(),
                 _ => String::new(),
             }
@@ -277,6 +279,39 @@ fn idle_inherited_ipv6_does_not_block_an_observed_ipv4_uplink() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn explicit_dhcp_only_needs_a_default_route_even_without_a_gateway_snapshot() {
+    let scratch = scratch();
+    let mut m = manifest();
+    let nic = &mut m.network[0];
+    nic.dhcp4 = true;
+    nic.ipv4_gateway = None;
+    nic.ipv4_addresses.clear();
+    nic.ipv6_addresses.clear();
+    nic.ipv6_gateway = None;
+    for (route, ok) in [
+        ("", false),
+        ("default via 0.0.0.0 dev eth0", false),
+        ("default via 198.51.100.1 dev eth0", true),
+    ] {
+        let mut runner = NetworkRunner::new();
+        runner.v4_route = route.into();
+        assert_eq!(
+            apply_network_policy(
+                &mut runner,
+                &scratch.0,
+                &m,
+                &NetworkConfig::default(),
+                &DnsConfig::default(),
+                None,
+                true
+            )
+            .is_ok(),
+            ok
+        );
+    }
 }
 
 #[test]

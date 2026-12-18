@@ -3,6 +3,7 @@ use std::fmt;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum WorkerAction {
     Reset,
+    ApproveErase,
     LiveModules,
     LiveLog,
     FirstbootFix,
@@ -40,6 +41,7 @@ where
     match args.as_slice() {
         [] => Ok(None),
         [command] if command == "--help" || command == "-h" => Ok(None),
+        [command] if command == "approve-erase" => Ok(Some(WorkerAction::ApproveErase)),
         [command] if command == "reset" => Ok(Some(WorkerAction::Reset)),
         [command] if command == "host-reset" => Ok(Some(WorkerAction::HostReset)),
         [command, plan] if command == "host-inspect" && valid_private_path(plan) => {

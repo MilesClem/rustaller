@@ -48,7 +48,7 @@ impl Wizard {
         Ok(())
     }
     pub fn invalid_field(&self) -> Option<Field> {
-        let mut fields = vec![Field::Username, Field::SshPort];
+        let mut fields = vec![Field::Username, Field::SshPort, Field::Mtu];
         if self.is_automatic() {
             fields.extend([
                 Field::Hostname,
@@ -56,7 +56,6 @@ impl Wizard {
                 Field::Disk,
                 Field::BootSize,
                 Field::RootSize,
-                Field::Mtu,
             ]);
             fields.extend_from_slice(TCP_FIELDS);
             if self.draft().swap_enabled {
@@ -95,6 +94,23 @@ impl Wizard {
         plan.debug = draft.debug;
         set_field(&mut plan, Field::SshPort, draft.get(Field::SshPort))?;
         set_field(&mut plan, Field::Frpc, draft.get(Field::Frpc))?;
+        set_field(&mut plan, Field::Mtu, draft.get(Field::Mtu))?;
+        plan.system.network.ipv6 = draft.ipv6;
+        if draft.has_address_input() {
+            let network = rustaller::config::ExplicitNetwork {
+                mac: draft.get(Field::NetworkMac).trim().to_ascii_lowercase(),
+                ipv4_address: optional(draft.get(Field::Ipv4Address))?,
+                ipv4_gateway: optional(draft.get(Field::Ipv4Gateway))?,
+                ipv6_address: optional(draft.get(Field::Ipv6Address))?,
+                ipv6_gateway: optional(draft.get(Field::Ipv6Gateway))?,
+                dhcp4: draft.explicit_dhcp4,
+                dhcp6: draft.explicit_dhcp6,
+                accept_ra: draft.explicit_ra,
+            };
+            network.validate().map_err(str::to_owned)?;
+            plan.system.explicit_network = Some(network);
+        }
+        plan.system.dns = effective_dns(draft)?;
         if let Some(boot) = draft.boot {
             plan.force_boot_mode = Some(boot);
         }
@@ -105,7 +121,6 @@ impl Wizard {
             for field in TCP_FIELDS {
                 set_field(&mut plan, *field, draft.get(*field))?;
             }
-            set_field(&mut plan, Field::Mtu, draft.get(Field::Mtu))?;
             set_field(&mut plan, Field::BootSize, draft.get(Field::BootSize))?;
             set_field(&mut plan, Field::RootSize, draft.get(Field::RootSize))?;
             plan.system.root_filesystem = draft.root_filesystem;
@@ -116,25 +131,7 @@ impl Wizard {
                 draft.profile == InstallProfile::Minimal && draft.keep_package_cache;
             plan.system.network.congestion = draft.congestion;
             plan.system.network.qdisc = draft.qdisc;
-            plan.system.network.ipv6 = draft.ipv6;
             plan.system.network.address_preference = draft.address_preference;
-            plan.system.network.mtu = draft.get(Field::Mtu).trim().parse().ok();
-            if !draft.get(Field::NetworkMac).trim().is_empty() {
-                let network = rustaller::config::ExplicitNetwork {
-                    mac: draft.get(Field::NetworkMac).trim().to_ascii_lowercase(),
-                    ipv4_address: optional(draft.get(Field::Ipv4Address))?,
-                    ipv4_gateway: optional(draft.get(Field::Ipv4Gateway))?,
-                    ipv6_address: optional(draft.get(Field::Ipv6Address))?,
-                    ipv6_gateway: optional(draft.get(Field::Ipv6Gateway))?,
-                    dhcp4: draft.explicit_dhcp4,
-                    dhcp6: draft.explicit_dhcp6,
-                    accept_ra: draft.explicit_ra,
-                };
-                network.validate().map_err(str::to_owned)?;
-                plan.system.explicit_network = Some(network);
-            }
-            let dns = effective_dns(draft)?;
-            plan.system.dns = dns;
             if draft.swap_enabled {
                 if draft.get(Field::SwapSize).trim().is_empty() {
                     return Err("An enabled swapfile requires a size in MiB".into());
@@ -226,8 +223,6 @@ impl Wizard {
                         "Keep existing behavior"
                     }
                 ),
-                format!("Address policy: {}", if draft.get(Field::NetworkMac).is_empty() { "Inherit verified source policy" } else { "Explicit Ethernet interface" }),
-                format!("DNS policy: {}", draft.dns_mode.as_str()),
                 format!("Root filesystem: {}", draft.root_filesystem.as_str()),
                 format!("Target bootloader: rustaller-boot {}; FAT32 at /boot",rustaller::targets::boot::VERSION),
                 format!("Root partition size: {}", if draft.get(Field::RootSize).is_empty() {"fill remaining disk".into()} else {format!("{} MiB",draft.get(Field::RootSize))}),
@@ -268,15 +263,6 @@ impl Wizard {
                     draft.congestion.as_str(),
                     draft.qdisc.as_str()
                 ),
-                format!(
-                    "IPv6: {}; address preference: {}",
-                    draft.ipv6.as_str(),
-                    draft.address_preference.as_str()
-                ),
-                format!(
-                    "MTU: {}",
-                    optional_label(draft.get(Field::Mtu), "Target defaults; not inherited")
-                ),
             ]);
             if target == Target::Gentoo {
                 lines.extend([
@@ -295,22 +281,42 @@ impl Wizard {
                     optional_label(draft.get(Field::Swappiness), "Kernel default")
                 ));
             }
-            if draft.dns_mode == DnsMode::Static {
-                lines.extend([
-                    format!("DNS provider: {}", draft.dns_provider.label()),
-                    format!(
-                        "DNS servers: {} configured",
-                        draft
-                            .dns_servers()
-                            .split(',')
-                            .filter(|s| !s.trim().is_empty())
-                            .count()
-                    ),
-                    format!("DNS search domains: {}", draft.display(Field::DnsSearch)),
-                ]);
-            }
+            lines.push(format!(
+                "IPv6: {}; address preference: {}",
+                draft.ipv6.as_str(),
+                draft.address_preference.as_str()
+            ));
+        } else {
+            lines.push(format!("Live IPv6: {}", draft.ipv6.as_str()));
         }
-        if self.is_automatic() && !draft.get(Field::NetworkMac).is_empty() {
+        lines.push(format!(
+            "MTU: {}",
+            optional_label(draft.get(Field::Mtu), "Default; not inherited")
+        ));
+        lines.push(format!(
+            "Address policy: {}",
+            if draft.has_address_input() {
+                "Explicit Ethernet interface"
+            } else {
+                "Inherit verified source policy"
+            }
+        ));
+        lines.push(format!("DNS policy: {}", draft.dns_mode.as_str()));
+        if draft.dns_mode == DnsMode::Static {
+            lines.extend([
+                format!("DNS provider: {}", draft.dns_provider.label()),
+                format!(
+                    "DNS servers: {} configured",
+                    draft
+                        .dns_servers()
+                        .split(',')
+                        .filter(|s| !s.trim().is_empty())
+                        .count()
+                ),
+                format!("DNS search domains: {}", draft.display(Field::DnsSearch)),
+            ]);
+        }
+        if draft.has_address_input() {
             lines.extend([
                 format!("Static IPv4: {}", draft.display(Field::Ipv4Address)),
                 format!("IPv4 gateway: {}", draft.display(Field::Ipv4Gateway)),

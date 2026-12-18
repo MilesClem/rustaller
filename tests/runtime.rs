@@ -364,6 +364,11 @@ mod worker_args {
             parse_worker_args(["live-log"]).unwrap(),
             Some(WorkerAction::LiveLog)
         );
+        assert_eq!(
+            parse_worker_args(["approve-erase"]).unwrap(),
+            Some(WorkerAction::ApproveErase)
+        );
+        assert!(parse_worker_args(["approve-erase", "extra"]).is_err());
         assert!(parse_worker_args(["live-log", "/arbitrary/output"]).is_err());
         assert_eq!(
             parse_worker_args(["firstboot-fix"]).unwrap(),

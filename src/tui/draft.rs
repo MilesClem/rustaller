@@ -121,6 +121,14 @@ impl Draft {
         }
         clean(value)
     }
+    pub fn has_address_input(&self) -> bool {
+        self.explicit_dhcp4
+            || self.explicit_dhcp6
+            || self.explicit_ra
+            || super::fields::ADDRESS_FIELDS
+                .iter()
+                .any(|field| !self.get(*field).trim().is_empty())
+    }
     pub fn dns_servers(&self) -> String {
         let ipv6 = self.ipv6 != Ipv6Policy::Disable;
         match self.dns_provider {

@@ -40,6 +40,8 @@ enum Phase {
     Prepared,
     Handoff,
     LiveReady,
+    LiveWaiting,
+    LiveApproved,
     Cancelled,
     Destructive,
     Installed,
@@ -51,6 +53,8 @@ impl Phase {
             Self::Prepared => "prepared",
             Self::Handoff => "handoff",
             Self::LiveReady => "live-ready",
+            Self::LiveWaiting => "live-waiting",
+            Self::LiveApproved => "live-approved",
             Self::Cancelled => "cancelled",
             Self::Destructive => "destructive",
             Self::Installed => "installed",
@@ -62,6 +66,8 @@ impl Phase {
             Self::Prepared,
             Self::Handoff,
             Self::LiveReady,
+            Self::LiveWaiting,
+            Self::LiveApproved,
             Self::Cancelled,
             Self::Destructive,
             Self::Installed,
@@ -259,7 +265,11 @@ impl State {
         );
         let live_phase = matches!(
             record.phase,
-            Phase::LiveReady | Phase::Destructive | Phase::Installed
+            Phase::LiveReady
+                | Phase::LiveWaiting
+                | Phase::LiveApproved
+                | Phase::Destructive
+                | Phase::Installed
         );
         if (self.live && host_phase) || (!self.live && live_phase) {
             return Err(LifecycleError::Unsafe(
@@ -520,6 +530,8 @@ pub fn status() -> Result<&'static str, LifecycleError> {
             "Handoff initiated. Check the console before attempting cancellation."
         }
         Some(Phase::LiveReady) => "Alpine Live before disk erasure",
+        Some(Phase::LiveWaiting) => "Waiting for explicit Live approval before erasure",
+        Some(Phase::LiveApproved) => "Live approval received; checking devices before erasure",
         Some(Phase::Cancelled) => "Rustaller operation cancelled",
         Some(Phase::Destructive) => "Disk erasure started. Original-system recovery unavailable.",
         Some(Phase::Installed) => {
@@ -558,6 +570,15 @@ fn reset_original(state: &State, boot: &str) -> Result<&'static str, LifecycleEr
     Ok("Pending Rustaller preparation cancelled. The source system is still running.")
 }
 
+/// Only a private Live worker that has explicitly requested approval can be released.
+pub fn approve_live_erasure() -> Result<(), LifecycleError> {
+    let live = LiveBoundary::open()?;
+    if !live.transition(Phase::LiveWaiting, Phase::LiveApproved)? {
+        return Err(LifecycleError::Unsafe("Live installation was cancelled"));
+    }
+    Ok(())
+}
+
 pub(crate) struct LiveBoundary(State);
 impl LiveBoundary {
     pub(crate) fn open() -> Result<Self, LifecycleError> {
@@ -584,22 +605,47 @@ impl LiveBoundary {
         }
         Ok(true)
     }
-    pub(crate) fn start_erasure(&self) -> Result<bool, LifecycleError> {
+    fn transition(&self, expected: Phase, next: Phase) -> Result<bool, LifecycleError> {
         let _guard = self.0.lock("state.lock", true)?;
         let mut record = self.0.read_record()?.ok_or(LifecycleError::Unsafe(
             "Missing Alpine Live lifecycle state",
         ))?;
-        match record.phase {
-            Phase::LiveReady => record.phase = Phase::Destructive,
-            Phase::Cancelled => return Ok(false),
-            _ => {
-                return Err(LifecycleError::Unsafe(
-                    "Alpine Live disk erasure was already entered",
-                ));
-            }
+        if record.phase == Phase::Cancelled {
+            return Ok(false);
         }
+        if record.phase != expected || record.boot != kernel_id("/proc/sys/kernel/random/boot_id")?
+        {
+            return Err(LifecycleError::Unsafe(
+                "Unexpected Live phase or boot; refusing authorization",
+            ));
+        }
+        record.phase = next;
         self.0.write_record(&record)?;
         Ok(true)
+    }
+    pub(crate) fn request_approval(&self) -> Result<bool, LifecycleError> {
+        self.transition(Phase::LiveReady, Phase::LiveWaiting)
+    }
+    pub(crate) fn approval_received(&self, expired: bool) -> Result<bool, LifecycleError> {
+        if expired {
+            self.cancel()?;
+            return Ok(false);
+        }
+        match self.0.read_record()?.map(|record| record.phase) {
+            Some(Phase::LiveApproved) => Ok(true),
+            Some(Phase::LiveWaiting | Phase::Cancelled) => Ok(false),
+            _ => Err(LifecycleError::Unsafe(
+                "Unexpected state while waiting for Live approval",
+            )),
+        }
+    }
+    pub(crate) fn start_erasure(&self, requires_approval: bool) -> Result<bool, LifecycleError> {
+        let expected = if requires_approval {
+            Phase::LiveApproved
+        } else {
+            Phase::LiveReady
+        };
+        self.transition(expected, Phase::Destructive)
     }
     pub(crate) fn preparation_runner<'a, R>(&self, runner: &'a mut R) -> CancellableRunner<'a, R> {
         CancellableRunner::new(runner, self.0.cancellation(Phase::LiveReady, None))
@@ -629,7 +675,7 @@ impl LiveBoundary {
             None => Record::new(Phase::LiveReady)?,
         };
         match record.phase {
-            Phase::LiveReady => {
+            Phase::LiveReady | Phase::LiveWaiting | Phase::LiveApproved => {
                 record.phase = Phase::Cancelled;
                 self.0.write_record(&record)
             }
@@ -757,19 +803,63 @@ mod tests {
     }
 
     #[test]
+    fn approval_is_live_only_ordered_once_and_cancellable_until_erasure() {
+        let fixture = Fixture::new(true);
+        let live = fixture.live();
+        let approve = || live.transition(Phase::LiveWaiting, Phase::LiveApproved);
+        assert!(approve().is_err());
+        assert!(live.begin().unwrap());
+        assert!(approve().is_err());
+        assert!(live.start_erasure(true).is_err());
+        assert!(live.request_approval().unwrap());
+        assert!(!live.approval_received(false).unwrap());
+        assert!(live.start_erasure(false).is_err());
+        assert!(live.start_erasure(true).is_err());
+        assert!(approve().unwrap());
+        assert!(live.approval_received(false).unwrap());
+        assert!(approve().is_err());
+        assert!(live.start_erasure(true).unwrap());
+        assert!(live.cancel().is_err());
+        let expired = Fixture::new(true);
+        let waiting = expired.live();
+        waiting.begin().unwrap();
+        waiting.request_approval().unwrap();
+        assert!(!waiting.approval_received(true).unwrap());
+        assert!(waiting.is_cancelled().unwrap());
+        assert!(!waiting.start_erasure(true).unwrap());
+        for after_approval in [false, true] {
+            let fixture = Fixture::new(true);
+            let live = fixture.live();
+            live.begin().unwrap();
+            live.request_approval().unwrap();
+            if after_approval {
+                live.transition(Phase::LiveWaiting, Phase::LiveApproved)
+                    .unwrap();
+            }
+            live.cancel().unwrap();
+            assert!(
+                !live
+                    .transition(Phase::LiveWaiting, Phase::LiveApproved)
+                    .unwrap()
+            );
+            assert!(!live.start_erasure(true).unwrap());
+        }
+    }
+
+    #[test]
     fn live_cancellation_and_erasure_are_mutually_exclusive() {
         let cancelled = Fixture::new(true);
         let live = cancelled.live();
         live.cancel().unwrap();
         live.cancel().unwrap();
         assert!(!live.begin().unwrap());
-        assert!(!live.start_erasure().unwrap());
+        assert!(!live.start_erasure(false).unwrap());
         assert!(live.installed().is_err());
 
         let irreversible = Fixture::new(true);
         let live = irreversible.live();
         assert!(live.begin().unwrap());
-        assert!(live.start_erasure().unwrap());
+        assert!(live.start_erasure(false).unwrap());
         assert!(live.cancel().is_err());
         live.installed().unwrap();
         assert!(live.cancel().is_err());

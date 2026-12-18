@@ -177,6 +177,9 @@ fn read_live_network_inputs() -> Result<(InstallPlan, DeploymentManifest), Initr
         .map_err(|_| InitrdNetworkError::InvalidInput)?;
     let manifest = read_manifest(Path::new("/configs/deployment.manifest"))
         .map_err(|_| InitrdNetworkError::InvalidInput)?;
+    manifest.check_explicit_network(&plan).map_err(|_| {
+        InitrdNetworkError::Configuration("explicit network does not match the handoff plan")
+    })?;
     Ok((plan, manifest))
 }
 
@@ -414,7 +417,7 @@ pub fn apply_network_policy<R: CommandRunner>(
                     // established addressing and routing for that policy.
                     if !(family.ipv6()
                         && network.accept_ra
-                        && check_family(runner, &interface, network, family)?)
+                        && check_family(runner, &interface, network, family, explicit)?)
                     {
                         return Err(error);
                     }
@@ -424,7 +427,7 @@ pub fn apply_network_policy<R: CommandRunner>(
                 }
             }
             if !wanted.is_empty() || dynamic {
-                wait_for_family(runner, &interface, network, family)?;
+                wait_for_family(runner, &interface, network, family, explicit)?;
             }
         }
     }
@@ -542,9 +545,10 @@ fn wait_for_family<R: CommandRunner>(
     interface: &str,
     network: &NetworkInterface,
     family: AddressFamily,
+    explicit: bool,
 ) -> Result<(), InitrdNetworkError> {
     for attempt in 0..15 {
-        if check_family(runner, interface, network, family)? {
+        if check_family(runner, interface, network, family, explicit)? {
             return Ok(());
         }
         if attempt < 14 {
@@ -563,6 +567,7 @@ fn check_family<R: CommandRunner>(
     interface: &str,
     network: &NetworkInterface,
     family: AddressFamily,
+    explicit: bool,
 ) -> Result<bool, InitrdNetworkError> {
     let (dynamic, wanted, gateway) = family_policy(network, family);
     if !dynamic && wanted.is_empty() {
@@ -596,19 +601,30 @@ fn check_family<R: CommandRunner>(
     {
         return Ok(false);
     }
-    if let Some(gateway) = gateway {
+    // An explicit DHCP-only IPv4 uplink has no gateway in its manifest.
+    // An address alone does not prove the lease supplied a usable route.
+    let dhcp_only = explicit
+        && !family.ipv6()
+        && network.dhcp4
+        && !network.dhcp6
+        && !network.accept_ra
+        && network.ipv6_addresses.is_empty();
+    if gateway.is_some() || dhcp_only {
         let routes = probe(
             runner,
             [family.flag(), "route", "show", "default", "dev", interface],
         )?;
         return Ok(routes.lines().any(|route| {
-            if dynamic && !(family.ipv6() && network.dhcp6 && !network.accept_ra) {
+            if dhcp_only {
+                gateway_from_route_output(route)
+                    .and_then(|gw| gw.parse::<IpAddr>().ok())
+                    .is_some_and(|ip| crate::deployment::valid_unicast(ip, false))
+            } else if dynamic && !(family.ipv6() && network.dhcp6 && !network.accept_ra) {
                 route.split_whitespace().next() == Some("default")
             } else {
                 gateway_from_route_output(route).as_deref()
                     == gateway
-                        .parse::<IpAddr>()
-                        .ok()
+                        .and_then(|s| s.parse::<IpAddr>().ok())
                         .map(|ip| ip.to_string())
                         .as_deref()
             }
@@ -653,12 +669,10 @@ pub(crate) fn verify_live_network<R: CommandRunner>(
             ))
             .into());
         }
-        if !check_family(runner, &link.name, network, AddressFamily::Ipv4)?
-            || (requires_live_ipv6(
-                network,
-                plan.system.network.ipv6,
-                plan.system.explicit_network.is_some(),
-            ) && !check_family(runner, &link.name, network, AddressFamily::Ipv6)?)
+        let explicit = plan.system.explicit_network.is_some();
+        if !check_family(runner, &link.name, network, AddressFamily::Ipv4, explicit)?
+            || (requires_live_ipv6(network, plan.system.network.ipv6, explicit)
+                && !check_family(runner, &link.name, network, AddressFamily::Ipv6, explicit)?)
         {
             return Err(InitrdNetworkError::Configuration(
                 "planned link, address or route changed before disk erase",

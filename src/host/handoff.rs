@@ -175,6 +175,9 @@ pub fn inspect_inventory<R: CommandRunner>(
     let runner = &mut crate::command::InspectionRunner(runner);
     let mode = source_boot(runner, plan)?;
     let manifest = source_inventory(runner, plan, mode)?;
+    manifest
+        .check_explicit_network(plan)
+        .map_err(|_| HandoffError::Invalid("explicit network does not match the host inventory"))?;
     if !plan.is_rescue() {
         check_storage(runner, plan, &manifest)?;
         crate::shared::network::validate_inventory_network_policy(plan, &manifest).map_err(
@@ -608,6 +611,10 @@ pub fn prepare<R: CommandRunner>(
         .manifest
         .validate()
         .map_err(|_| HandoffError::Invalid("invalid deployment inventory"))?;
+    deployment
+        .manifest
+        .check_explicit_network(plan)
+        .map_err(|_| HandoffError::Invalid("explicit network changed after preflight"))?;
     validate_boot_mode(plan, deployment.manifest.boot_mode)?;
     resources::validate_storage(
         plan,

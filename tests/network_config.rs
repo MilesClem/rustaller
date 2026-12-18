@@ -124,7 +124,8 @@ fn every_target_uses_only_dhcpcd_for_addresses() {
         } else {
             let rules = text(&plan, &m, "etc/udev/rules.d/70-rustaller-network.rules");
             assert!(rules.contains("52:54:00:11:22:33"));
-            assert!(rules.contains("NAME=\"ens3\""));
+            let assignment = if target == Target::Gentoo { "=" } else { ":=" };
+            assert!(rules.contains(&format!("NAME{assignment}\"ens3\"")));
         }
 
         m.network[0].dhcp4 = true;
@@ -202,6 +203,35 @@ fn resolver_is_owned_by_dhcpcd_or_published_statically_never_resolved() {
     assert!(resolver.contains("nameserver 1.1.1.1"));
     assert!(resolver.contains("search example.test"));
     assert!(!scratch.0.join("run/systemd/resolve").exists());
+}
+
+#[test]
+fn static_plan_cannot_silently_become_dhcp_after_a_kernel_rename() {
+    let mut plan = static_dns(Target::Debian);
+    let mut m = manifest();
+    let nic = &m.network[0];
+    plan.system.explicit_network = Some(rustaller::config::ExplicitNetwork {
+        mac: nic.mac.clone(),
+        ipv4_address: Some(nic.ipv4_addresses[0].clone()),
+        ipv4_gateway: nic.ipv4_gateway.clone(),
+        ipv6_address: Some(nic.ipv6_addresses[0].clone()),
+        ipv6_gateway: nic.ipv6_gateway.clone(),
+        ..Default::default()
+    });
+    plan.system.network.mtu = Some(1440);
+    m.network[0].name = "eth0".into();
+    let hook = text(&plan, &m, "etc/dhcpcd.exit-hook");
+    assert!(hook.contains("/sys/class/net/$interface/address"));
+    assert!(hook.contains(&m.network[0].mac) && !hook.contains("eth0"));
+    assert!(text(&plan, &m, "etc/dhcpcd.conf").contains("static ip_address=192.0.2.2/32"));
+    let mut wrong = m.clone();
+    wrong.network[0].dhcp4 = true;
+    assert!(render_network_configuration(&plan, &wrong).is_err());
+    wrong = m.clone();
+    wrong.network[0].ipv4_gateway = Some("192.0.2.254".into());
+    assert!(render_network_configuration(&plan, &wrong).is_err());
+    m.network[0].mac = "52:54:00:11:22:55".into();
+    assert!(render_network_configuration(&plan, &m).is_err());
 }
 
 #[test]

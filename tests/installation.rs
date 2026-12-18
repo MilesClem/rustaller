@@ -380,6 +380,28 @@ mod live_install {
     }
 
     #[test]
+    fn rescue_rejects_a_network_manifest_that_changes_the_approved_policy() {
+        let mut selection = plan(Target::Alpine);
+        selection.hold = Some(1);
+        let mut metadata = manifest();
+        let nic = &mut metadata.network[0];
+        nic.ipv6_addresses.clear();
+        nic.ipv6_gateway = None;
+        selection.system.explicit_network = Some(rustaller::config::ExplicitNetwork {
+            mac: nic.mac.clone(),
+            ipv4_address: Some(nic.ipv4_addresses[0].clone()),
+            ipv4_gateway: nic.ipv4_gateway.clone(),
+            ..Default::default()
+        });
+        let validated =
+            validate_live_plan_with_uid(selection, "x86_64", 4096, rustaller::RUNTIME_VERSION, 0)
+                .unwrap();
+        validate_install_options(&validated, &metadata).unwrap();
+        metadata.network[0].dhcp4 = true;
+        assert!(validate_install_options(&validated, &metadata).is_err());
+    }
+
+    #[test]
     fn live_rescue_requires_keys_but_no_target_installation_metadata() {
         let mut selection = plan(Target::Gentoo);
         selection.hold = Some(1);

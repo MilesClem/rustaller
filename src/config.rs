@@ -229,8 +229,25 @@ impl SystemConfig {
         self == &Self::default()
     }
     pub fn validate(&self, target: Target, hold: Option<u8>) -> Result<(), SystemConfigError> {
-        if !self.is_default() && (!target.is_automatic() || hold == Some(1)) {
+        if !target.is_automatic() && !self.is_default() {
             return Err(SystemConfigError::UnexpectedRoute);
+        }
+        if hold == Some(1) {
+            // Rescue rehearses only settings consumed by initrd and Live. A
+            // future target-only setting remains forbidden by default.
+            let allowed = Self {
+                dns: self.dns.clone(),
+                explicit_network: self.explicit_network.clone(),
+                network: NetworkConfig {
+                    mtu: self.network.mtu,
+                    ipv6: self.network.ipv6,
+                    ..NetworkConfig::default()
+                },
+                ..Self::default()
+            };
+            if self != &allowed {
+                return Err(SystemConfigError::UnexpectedRoute);
+            }
         }
         if self
             .boot_size_mib

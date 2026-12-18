@@ -196,10 +196,14 @@ impl InstallPlan {
         }
     }
 
-    /// The plan encodes rescue as hold=1. Unlike the two pause points,
+    /// The plan encodes rescue as hold=1. Unlike installation pauses,
     /// this route must never create a target filesystem.
     pub const fn is_rescue(&self) -> bool {
         matches!(self.hold, Some(1))
+    }
+
+    pub const fn requires_live_approval(&self) -> bool {
+        matches!(self.hold, Some(3))
     }
 
     pub fn account_name(&self) -> &str {
@@ -221,7 +225,10 @@ impl InstallPlan {
             return Err(PlanError::InvalidPort("SSH"));
         }
 
-        if self.hold.is_some_and(|value| value > 2) {
+        if self
+            .hold
+            .is_some_and(|value| value > 3 || (value == 3 && !self.target.is_automatic()))
+        {
             return Err(PlanError::InvalidHold);
         }
 

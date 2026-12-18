@@ -40,8 +40,10 @@ flowchart TD
     C --> D[Authenticate resources and create private initrd handoff]
     D --> E[Native PID 1 shutdown and kexec]
     E --> F[Alpine Live: modules, temporary network and rescue SSH]
-    F --> G[Prepare target resources and revalidate devices, disk usage, storage and memory]
-    G --> H[Prepare filesystems and install selected distribution]
+    F --> G[Prepare target resources and validate Live network]
+    G --> K[Optional Live approval before erasure]
+    K --> L[Revalidate network, devices, disk usage, storage and memory]
+    L --> H[Prepare filesystems and install selected distribution]
     H --> I[Configure accounts, kernel, firmware boot and network and optional swap]
     I --> J[Verify target, unmount, sync and one final reboot]
 ```
@@ -49,14 +51,20 @@ flowchart TD
 `host` observes the original machine and prepares the handoff; it does not
 partition its disks directly. Source PID 1 must be systemd or openrc-init.
 The host selects a verified dhcpcd lease on a wired Ethernet link or uses an
-explicit MAC-bound plan. Other network managers and wireless links are not
-inherited. Manager evidence remains separate from observed addresses and routes.
+explicit MAC-bound plan. The optional read-only ifupdown importer creates a
+reviewable explicit plan only for a matching single static IPv4 uplink. It never
+changes the automatic inheritance rule or guesses ownership from an address.
 The resulting manifest supplies Live and native target configuration. Kexec is required.
 `worker` admits only the private Alpine Live environment and binds the selected
 disk to its stable recorded identity before destructive actions. The target is
 mounted separately, normally at `/os`. The host lifecycle record locks staged
 preparation and handoff transitions. In Live, a separate RAM record arbitrates
-cancellation and the first destructive disk operation.
+cancellation and the first destructive disk operation. With `hold=3`, only the
+current private Live boot can transition from `live-waiting` to `live-approved`.
+Cancellation is still allowed until the worker atomically enters `destructive`.
+The 15-minute deadline never authorizes erasure. After publishing the target,
+Live reads back the rendered network configuration and rechecks mounts and fstab
+before allowing a reboot. These checks cannot establish inbound SSH on the next boot.
 
 The TUI's **System tools > Inspect this host** collects local facts without making an install
 plan or exposing disk identity tokens. Optional procfs, sysfs and bounded

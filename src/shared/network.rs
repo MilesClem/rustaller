@@ -56,9 +56,12 @@ pub fn render_network_configuration(
     }
     for nic in &manifest.network {
         dhcpcd.push_str(&format!("\n# mac {}\ninterface {}\n", nic.mac, nic.name));
+        let assignment = if plan.target.uses_openrc() { "=" } else { ":=" };
         if plan.target != Target::Alpine {
+            // systemd-udevd supports final assignment, so later predictable-name
+            // rules cannot move the interface away from its dhcpcd@ unit.
             names.push_str(&format!(
-                "SUBSYSTEM==\"net\", ACTION==\"add\", ATTR{{address}}==\"{}\", NAME=\"{}\"\n",
+                "SUBSYSTEM==\"net\", ACTION==\"add\", ATTR{{address}}==\"{}\", NAME{assignment}\"{}\"\n",
                 nic.mac.to_ascii_lowercase(),
                 nic.name
             ));
@@ -101,8 +104,8 @@ pub fn render_network_configuration(
             // dhcpcd has no portable MTU option. Its exit hook runs after the
             // native address/DNS hooks and is safe on renew and static setup.
             mtu_hook.push_str(&format!(
-                "[ \"${{interface:-}}\" = \"{}\" ] && ip link set dev \"$interface\" mtu {mtu}\n",
-                nic.name
+                "[ -n \"${{interface:-}}\" ] && [ \"$(cat \"/sys/class/net/$interface/address\" 2>/dev/null)\" = \"{}\" ] && ip link set dev \"$interface\" mtu {mtu}\n",
+                nic.mac.to_ascii_lowercase()
             ));
         }
     }
@@ -157,6 +160,9 @@ fn check_policy(
     plan: &InstallPlan,
     manifest: &DeploymentManifest,
 ) -> Result<(), ConfigurationError> {
+    manifest.check_explicit_network(plan).map_err(|_| {
+        ConfigurationError::InvalidNetwork("explicit network differs from the approved plan")
+    })?;
     if plan.is_rescue() {
         return Err(ConfigurationError::RescuePlan);
     }
@@ -251,6 +257,24 @@ pub fn apply_network_configuration(
     }
     super::configure::publish_openrc(links)?;
     Ok(services)
+}
+
+/// Confirm that package hooks did not replace the approved address policy,
+/// resolver, MAC binding or MTU hook. This does not prove inbound connectivity.
+pub(crate) fn verify_target_network(
+    root: &Path,
+    plan: &InstallPlan,
+    manifest: &DeploymentManifest,
+) -> Result<(), ConfigurationError> {
+    validate_root(root)?;
+    for file in render_network_configuration(plan, manifest)? {
+        if read_config(&root.join(file.path))?.as_bytes() != file.contents {
+            return Err(ConfigurationError::InvalidNetwork(
+                "target network file changed after publication",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_resolver(path: &Path) -> Result<(), ConfigurationError> {

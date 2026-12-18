@@ -62,7 +62,8 @@ Arch 会依据客户机可见的 CPU 能力选择经过认证的 CachyOS 仓库�
 
 ## 使用边界
 
-- 自动继承源网络仅支持正在运行且租约匹配的 **dhcpcd 有线以太网**；其他环境请使用显式 MAC 绑定策略。
+- 自动继承仅接受有匹配租约的 dhcpcd 有线连接。单网卡、静态 IPv4 的 ifupdown 主机可在 **Network and DNS** 中手动导入配置；导入会核对运行状态并保留静态策略，不会自动改成 DHCP。
+- 远程安装建议先用 **Rescue: Alpine Live** 演练同一网络配置，再选 **Disk and boot → Hold behavior → Require approval in Live**。进入 Live 后需重新登录，核对磁盘、路由和 DNS，再由 root 运行 `/rustaller-worker approve-erase`。15 分钟未确认将取消安装并留在 Live，不擦盘也不自动重启。
 - 默认 Minimal 配置，根文件系统默认 XFS；可改用 ext4。
 - 自动安装要求 kexec，成功完成后仅重启一次。
 - 安装前可在 **System tools > Cancel installer preparation** 取消已准备的交接。

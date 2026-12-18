@@ -14,7 +14,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let action = parse_worker_args(std::env::args().skip(1))?;
     let Some(action) = action else {
         println!(
-            "Usage: rustaller-worker <live-install PLAN MANIFEST|reset|firstboot-fix|cachyos-firstboot|cleanup-openrc|initrd-network|host-inspect PLAN|host-install PLAN TOKEN|host-reset>\n\nRuntime version: {}\nInternal helper for the Rust rustaller installer.",
+            "Usage: rustaller-worker <live-install PLAN MANIFEST|approve-erase|reset|firstboot-fix|cachyos-firstboot|cleanup-openrc|initrd-network|host-inspect PLAN|host-install PLAN TOKEN|host-reset>\n\nRuntime version: {}\nInternal helper for the Rust rustaller installer.",
             rustaller::RUNTIME_VERSION
         );
         return Ok(());
@@ -45,6 +45,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Some(&confirmation),
                 &worker,
             )?;
+        }
+        WorkerAction::ApproveErase => {
+            rustaller::host::lifecycle::approve_live_erasure()?;
+            println!(
+                "Approval recorded. The installer must revalidate networking and disk identity before erasure."
+            );
         }
         WorkerAction::Reset => {
             println!("{}", rustaller::worker::install::cancel_live(&mut runner)?)

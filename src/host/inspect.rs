@@ -1783,10 +1783,11 @@ pub fn planned_target(plan: &InstallPlan, manifest: Option<&DeploymentManifest>)
     );
     if plan.is_rescue() {
         return format!(
-            "Alpine Live rescue\nInit: {}\nNo target partitioning or bootloader installation.\n{ssh}",
+            "Alpine Live rescue\nInit: {}\nNo target partitioning or bootloader installation.\n{ssh}{}",
             crate::model::Target::Alpine
                 .init_system()
                 .unwrap_or(UNKNOWN),
+            planned_network(plan, manifest),
         );
     }
     let count = manifest.and_then(|m| planned_count(plan, m));

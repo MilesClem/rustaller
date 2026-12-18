@@ -176,6 +176,7 @@ pub(super) enum Progress {
     Ready(Box<InstallPlan>),
     GenerateKey(KeygenOptions),
     InspectHost,
+    ImportStatic,
     Reset,
     Cancel,
 }
@@ -196,6 +197,7 @@ pub(super) enum Action {
     ResetTcp,
     GenerateKey,
     InspectHost,
+    ImportStatic,
     Reset,
     Help,
     Review,
@@ -437,6 +439,18 @@ impl Wizard {
             }
             Action::Review => self.review(),
             Action::InspectHost => return Progress::InspectHost,
+            Action::ImportStatic => {
+                let draft = self.draft();
+                if draft.has_address_input()
+                    || draft.dns_mode != DnsMode::Auto
+                    || !draft.get(Field::DnsServers).trim().is_empty()
+                    || !draft.get(Field::DnsSearch).trim().is_empty()
+                {
+                    self.error = "Clear address and DNS overrides before importing".into();
+                } else {
+                    return Progress::ImportStatic;
+                }
+            }
             Action::Reset => {
                 self.view = View::ConfirmReset {
                     selected: 1,
@@ -751,6 +765,28 @@ impl Wizard {
             }
         }
     }
+    pub fn static_import_complete(
+        &mut self,
+        result: Result<
+            (
+                rustaller::config::ExplicitNetwork,
+                rustaller::config::DnsConfig,
+            ),
+            String,
+        >,
+    ) {
+        let message = result.map(|(network, dns)| {
+            let draft = self.draft_mut();
+            draft.set(Field::NetworkMac, network.mac);
+            draft.set(Field::Ipv4Address, network.ipv4_address.unwrap_or_default());
+            draft.set(Field::Ipv4Gateway, network.ipv4_gateway.unwrap_or_default());
+            draft.dns_mode = DnsMode::Static;
+            draft.dns_provider = DnsProvider::Custom;
+            draft.set(Field::DnsServers, dns.servers.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+            "Imported MAC, static IPv4/prefix, gateway and DNS into this draft only. DHCP and RA are off. Check the editors before confirming.".into()
+        });
+        self.tool_complete("Static network import", message);
+    }
     pub fn preflight_complete(
         &mut self,
         result: Result<rustaller::host::inspect::PreflightReport, String>,
@@ -892,6 +928,7 @@ pub(super) fn hold_label(hold: Option<u8>) -> &'static str {
     match hold {
         Some(0) => "Wait for confirmation after preparation (hold=0)",
         Some(2) => "Keep Live environment after installation (hold=2)",
+        Some(3) => "Require approval in Live before erasing (hold=3)",
         _ => "Default behavior",
     }
 }
