@@ -361,6 +361,11 @@ mod worker_args {
         );
         assert!(parse_worker_args(["live-modules", "/arbitrary/image"]).is_err());
         assert_eq!(
+            parse_worker_args(["live-log"]).unwrap(),
+            Some(WorkerAction::LiveLog)
+        );
+        assert!(parse_worker_args(["live-log", "/arbitrary/output"]).is_err());
+        assert_eq!(
             parse_worker_args(["firstboot-fix"]).unwrap(),
             Some(WorkerAction::FirstbootFix)
         );

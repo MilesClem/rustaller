@@ -263,8 +263,15 @@ enters the plan. Back up the private key to the client before erasing its disk.
   after installation for a manual reboot.
 - **Expected firmware** asserts the detected mode; a mismatch is rejected.
 - **Account and SSH > SSH port** and **Resources and logs > FRP configuration**
-  configure installation access. In Alpine Live, read `/var/log/rustaller.log`
-  locally or over the recovery SSH connection.
+  configure installation access. Run `rustaller-log` from the Live console or an
+  authenticated SSH session to follow the last 80 lines and new output. Ctrl-C
+  stops only the viewer. `rustaller-log --snapshot` prints once. Use `sudo`
+  for a non-root login. No web server or additional port is opened.
+
+  `/var/log/rustaller.log` and the previous segment (`.1`) live in the Live
+  RAM filesystem. Each is root-only (0600) and capped at 1 MiB. Raw package
+  output may contain identifiers; do not publish it. The installer does not
+  copy these files to the target. Collect diagnostics before rebooting.
 - **Installation profile** controls package policy; **Target swapfile** contains
   opt-in size and swappiness settings.
 

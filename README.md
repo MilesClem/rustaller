@@ -54,6 +54,7 @@ Alpine Live 和新系统默认仅允许通过公钥以 `root` 登录。请确认
 - **网络栈统一。** 所有目标系统由 dhcpcd 管理地址、路由与 DNS；不引入 NetworkManager 或 systemd-networkd。
 - **引导世代清晰。** 自研 BIOS/UEFI 引导器读取同一份 `boot.toml`，支持 `current` / `previous` 代际与恢复配置。
 - **失败留在 Live。** 安装失败不会请求最终重启，救援 SSH 与控制台仍可使用。
+- **内存日志。** 通过 SSH 登录 Alpine Live 后运行 `rustaller-log` 实时查看，或用 `rustaller-log --snapshot` 查看末尾 80 行。日志最多保留两段，每段 1 MiB，重启后消失。
 
 主机检查覆盖 CPU/ISA、内存、存储、虚拟化、固件与网络，不运行基准测试或第三方脚本。
 Arch 会依据客户机可见的 CPU 能力选择经过认证的 CachyOS 仓库；Gentoo 仅接受官方

@@ -764,6 +764,16 @@ fn prepare_with_transport<R: CommandRunner>(
         repos.as_bytes(),
         0o644,
     )?;
+    fs::create_dir_all(overlay.join("usr/bin"))?;
+    private_file(
+        &overlay.join("usr/bin/rustaller-log"),
+        LIVE_VIEWER.as_bytes(),
+        0o755,
+    )?;
+    private_file(&overlay.join("etc/motd"), b"Rustaller Live: rustaller-log follows the RAM log (Ctrl-C stops viewing). Use sudo for non-root accounts. Logs disappear on reboot.\n", 0o644)?;
+    // Merge the two streams before OpenRC's logger. exec keeps signals and the
+    // pidfile bound to the installer rather than a shell or tee pipeline.
+    private_file(&overlay.join("etc/rustaller-live"), b"#!/bin/sh\nexec /rustaller-worker live-install /configs/install.plan /configs/deployment.manifest 2>&1\n", 0o700)?;
     let mut installer_service = LIVE_SERVICE.to_owned();
     if !dhcp_services.is_empty() {
         installer_service = installer_service.replace(
@@ -868,7 +878,24 @@ fn prepare_with_transport<R: CommandRunner>(
     })
 }
 
-const LIVE_SERVICE: &str = "#!/sbin/openrc-run\nname=\"rustaller Live installer\"\ndescription=\"Install the identity-bound target from the private Rust plan\"\ncommand=/rustaller-worker\ncommand_args=\"live-install /configs/install.plan /configs/deployment.manifest\"\ncommand_background=yes\npidfile=/run/rustaller-installer.pid\noutput_log=/var/log/rustaller.log\nerror_log=/var/log/rustaller.log\ndepend() {\n    need modloop\n}\n";
+const LIVE_VIEWER: &str = r#"#!/bin/sh
+case "$#:$1" in
+    0:) exec /bin/busybox tail -n 80 -F /var/log/rustaller.log ;;
+    1:--snapshot) exec /bin/busybox tail -n 80 /var/log/rustaller.log ;;
+    *) echo 'Usage: rustaller-log [--snapshot]' >&2; exit 2 ;;
+esac
+"#;
+const LIVE_SERVICE: &str = r#"#!/sbin/openrc-run
+name="rustaller Live installer"
+description="Install the identity-bound target from the private Rust plan"
+command=/etc/rustaller-live
+command_background=yes
+pidfile=/run/rustaller-installer.pid
+output_logger="/rustaller-worker live-log"
+depend() {
+    need modloop
+}
+"#;
 const LIVE_MODULE_SERVICE: &str = "#!/sbin/openrc-run\nname=\"verified rustaller Live modules\"\ndepend() {\n    before hwdrivers modules\n}\nstart() {\n    /rustaller-worker live-modules\n}\n";
 const LIVE_INITTAB: &str = "::sysinit:/sbin/openrc sysinit\n::sysinit:/sbin/openrc boot\n::wait:/sbin/openrc default\ntty1::respawn:/bin/ash -l\nttyS0::respawn:/bin/ash -l\n::ctrlaltdel:/sbin/reboot\n::shutdown:/sbin/openrc shutdown\n";
 

@@ -49,6 +49,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         WorkerAction::Reset => {
             println!("{}", rustaller::worker::install::cancel_live(&mut runner)?)
         }
+        WorkerAction::LiveLog => rustaller::worker::live_log::run()?,
         WorkerAction::LiveModules => rustaller::worker::install::prepare_live_modules(&mut runner)?,
         WorkerAction::LiveInstall { plan, manifest } => {
             rustaller::worker::install::run_from_files(

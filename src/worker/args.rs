@@ -4,6 +4,7 @@ use std::fmt;
 pub enum WorkerAction {
     Reset,
     LiveModules,
+    LiveLog,
     FirstbootFix,
     CachyosFirstboot,
     CleanupOpenRc,
@@ -56,6 +57,7 @@ where
                 confirmation: confirmation.clone(),
             }))
         }
+        [command] if command == "live-log" => Ok(Some(WorkerAction::LiveLog)),
         [command] if command == "live-modules" => Ok(Some(WorkerAction::LiveModules)),
         [command] if command == "firstboot-fix" => Ok(Some(WorkerAction::FirstbootFix)),
         [command] if command == "cachyos-firstboot" => Ok(Some(WorkerAction::CachyosFirstboot)),

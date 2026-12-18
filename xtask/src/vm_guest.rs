@@ -70,14 +70,16 @@ fn run() -> Result<(), String> {
     let kernel = run_capture("uname", &["-r"], &transport)?;
     verify_kernel(target, package, kernel.trim(), &transport)?;
     for path in [
+        "/var/log/rustaller.log",
+        "/var/log/rustaller.log.1",
+        "/usr/bin/rustaller-log",
+        "/etc/rustaller-live",
         "/etc/ssl/certs/rustaller-install.pem",
         "/etc/apt/apt.conf.d/99rustaller-install-transport",
         "/etc/pacman.rustaller-install.conf",
     ] {
         if Path::new(path).symlink_metadata().is_ok() {
-            return Err(format!(
-                "installation transport file remains in target: {path}"
-            ));
+            return Err(format!("Live-only file remains in target: {path}"));
         }
     }
     let pid1 = fs::read_to_string("/proc/1/comm").map_err(|e| e.to_string())?;

@@ -62,6 +62,7 @@ Private keys never enter the installation plan and are not copied to the target.
 - **One network stack.** Every target uses dhcpcd for addresses, routes and DNS, without NetworkManager or systemd-networkd.
 - **Explicit boot generations.** The BIOS/UEFI loaders share `boot.toml` and support `current` / `previous` generations plus a recovery configuration.
 - **Failure stays recoverable.** A failed installation does not request the final reboot; rescue SSH and local consoles remain available.
+- **RAM logs.** In Live, run `rustaller-log` over SSH to follow progress, or `rustaller-log --snapshot` for the last 80 lines. Two 1 MiB segments are kept until reboot.
 
 Host inspection covers CPU/ISA, memory, storage, virtualization, firmware and
 networking without benchmarks or third-party scripts. Arch selects an

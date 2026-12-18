@@ -59,6 +59,7 @@ pub mod worker {
     pub mod initrd_network;
     pub mod install;
     pub mod live;
+    pub mod live_log;
 }
 
 include!(concat!(env!("OUT_DIR"), "/embedded_worker.rs"));

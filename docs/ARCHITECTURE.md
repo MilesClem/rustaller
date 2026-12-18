@@ -498,8 +498,10 @@ there is no silent fallback. Both settings are recorded in `hardware.txt`.
 The source seed uses dhcpcd and the private SLIRP DHCP lease (normally
 10.0.2.15/24); cloud-init starts the daemon before preflight. Target plans explicitly
 select SLIRP DNS `10.0.2.3`, so automatic and explicit DNS paths are both tested.
-`source-state.log` records initial disk/network state. Recovery SSH periodically
-captures `live-install.log` and stops the case early on a reported worker failure.
+`source-state.log` records initial disk/network state. Recovery SSH verifies the
+Live log's owner, mode, size and tmpfs backing, then polls `rustaller-log --snapshot`.
+The last snapshot is stored privately as `live-install.log`. A reported worker
+failure stops the case early. The target probe rejects copied Live logs or tools.
 
 Obtain publisher-authenticated input images and verify their supplied hashes.
 Inputs must be regular files without qcow2 backing chains. Each case uses fresh

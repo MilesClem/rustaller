@@ -1116,11 +1116,19 @@ fn install_case(
         if last_live_log.elapsed() >= live_probe_interval && serial.contains("RUSTALLER_LIVE_START")
         {
             last_live_log = Instant::now();
-            if let Ok(log) =
-                live.capture_root(&["cat", "/var/log/rustaller.log"], Duration::from_secs(5))
-                && log.success
+            if let Ok(log) = live.capture_root(
+                &["/usr/bin/rustaller-log", "--snapshot"],
+                Duration::from_secs(5),
+            ) && log.success
             {
                 if !live_authenticated {
+                    let probe = live.capture_root(
+                        &["sh", "-c", "test \"$(stat -c '%a:%u' /var/log/rustaller.log)\" = 600:0 && test \"$(stat -c '%s' /var/log/rustaller.log)\" -le 1048576 && test \"$(stat -f -c '%T' /var/log/rustaller.log)\" = tmpfs"],
+                        Duration::from_secs(5),
+                    )?;
+                    if !probe.success {
+                        return Err("Live log must be a bounded private file on tmpfs".into());
+                    }
                     live.verify_key_only(unauthorized_key, &case.join("live-ssh-policy.log"))?;
                     live_authenticated = true;
                 }
