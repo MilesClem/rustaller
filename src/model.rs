@@ -2,9 +2,9 @@ use crate::config::{SystemConfig, SystemConfigError};
 use crate::postinstall::{PostInstallConfig, PostInstallError};
 use std::fmt;
 
-// Schema 12 drops selectable kernels, Gentoo init, Btrfs and account passwords.
-pub const CURRENT_SCHEMA_VERSION: u16 = 12;
-pub const DEFAULT_ACCOUNT: &str = "admin";
+// Reject older plans so an omitted username cannot silently gain direct root SSH.
+pub const CURRENT_SCHEMA_VERSION: u16 = 13;
+pub const DEFAULT_ACCOUNT: &str = "root";
 
 pub fn valid_account_name(value: &str) -> bool {
     !value.is_empty()
@@ -196,7 +196,7 @@ impl InstallPlan {
         }
     }
 
-    /// Schema 12 encodes rescue as hold=1. Unlike the two pause points,
+    /// The plan encodes rescue as hold=1. Unlike the two pause points,
     /// this route must never create a target filesystem.
     pub const fn is_rescue(&self) -> bool {
         matches!(self.hold, Some(1))

@@ -1778,9 +1778,9 @@ mod tests {
             assert!(world.lines().any(|line| line == package));
         }
         assert!(!world.lines().any(|line| line == "util-linux"));
-        assert!(world.lines().any(|line| line == "sudo"));
-        plan.username = Some("root".into());
-        assert!(!live_package_world(&plan).lines().any(|line| line == "sudo"));
+        assert!(!world.lines().any(|line| line == "sudo"));
+        plan.username = Some("alice".into());
+        assert!(live_package_world(&plan).lines().any(|line| line == "sudo"));
     }
     #[test]
     fn arch_live_world_keeps_runtime_without_conflicting_alpine_setup_tools() {

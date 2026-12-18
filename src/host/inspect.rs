@@ -2061,7 +2061,7 @@ mod tests {
     fn failed_preflight_keeps_fixed_gentoo_and_ext4_target_settings_visible() {
         let mut plan = InstallPlan::new(crate::model::Target::Gentoo);
         plan.system.root_filesystem = crate::config::RootFilesystem::Ext4;
-        plan.username = Some("administrator".into());
+        plan.username = Some("alice".into());
         let target = planned_target(&plan, None);
         assert!(target.contains("amd64-nomultilib-openrc"));
         assert!(target.contains("no-multilib (64-bit only)"));

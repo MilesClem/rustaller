@@ -69,7 +69,9 @@ impl Field {
     }
     pub fn hint(self) -> &'static str {
         match self {
-            Self::Username => "1-32 ASCII letters, digits, _ or -; begin with a letter or _.",
+            Self::Username => {
+                "Default root uses SSH keys only. Other users get sudo. Use 1-32 ASCII letters, digits, _ or - and begin with a letter or _."
+            }
             Self::SshPort => "Use a port from 1 to 65535. SSH default: 22.",
             Self::RootSize => {
                 "Blank fills the remaining disk. Enter at least 512 MiB to leave unused space after root."

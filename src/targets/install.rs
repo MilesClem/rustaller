@@ -737,7 +737,7 @@ fn configure_key_only_ssh<R: CommandRunner>(
         };
         run_checked(
             runner,
-            &account_command(root, &args, "ssh-create-admin-account"),
+            &account_command(root, &args, "ssh-create-user-account"),
         )?;
         write_target(
             root,
@@ -782,7 +782,7 @@ fn configure_key_only_ssh<R: CommandRunner>(
     }
 
     if username != "root" {
-        let administrator = capture(
+        let effective_uid = capture(
             runner,
             &account_command(
                 root,
@@ -793,7 +793,7 @@ fn configure_key_only_ssh<R: CommandRunner>(
                 "ssh-verify-sudo-account",
             ),
         )?;
-        if administrator.trim() != "0" {
+        if effective_uid.trim() != "0" {
             return Err(InstallError::Invalid(
                 "selected SSH account has no effective passwordless sudo",
             ));
@@ -2357,6 +2357,25 @@ mod runtime_tests {
                 (!key.starts_with('#')).then(|| format!("{} {value}\n", key.to_ascii_lowercase()))
             })
             .collect()
+    }
+
+    #[test]
+    fn default_live_and_target_ssh_only_allow_root_keys() {
+        for target in [Target::Alpine, Target::Debian, Target::Arch, Target::Gentoo] {
+            let plan = crate::model::InstallPlan::new(target);
+            for live in [true, false] {
+                let config = key_only_ssh_config(
+                    &plan,
+                    "PermitRootLogin no\nPasswordAuthentication yes\n",
+                    live,
+                );
+                assert!(config.contains("AllowUsers root\nPermitRootLogin prohibit-password\n"));
+                assert!(config.contains("PasswordAuthentication no\n"));
+                assert!(config.contains("KbdInteractiveAuthentication no\n"));
+                assert!(config.contains("AuthenticationMethods publickey\n"));
+                assert!(valid_effective_ssh_policy(&plan, &config));
+            }
+        }
     }
 
     #[test]

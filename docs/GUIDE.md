@@ -90,7 +90,7 @@ The matching no-multilib OpenRC Portage profile and `ABI_X86=64` are validated.
 Gentoo uses dhcpcd, native OpenRC runlevels, installkernel and
 dracut. The binary distribution kernel uses the generic amd64 baseline.
 
-New plans use schema 12 and a matching embedded worker. If a stored plan comes
+New plans use schema 13 and a matching embedded worker. If a stored plan comes
 from an earlier schema, regenerate it in the current TUI and review its
 effective policy before confirming. The installer rejects earlier plan files
 before erasure. Existing target boot configuration and update helpers retain
@@ -222,7 +222,7 @@ The main menu contains:
 - **Quit**.
 
 The installation pages retain separate drafts per target. **Account and SSH**
-configures the administrator, public keys and port. **Installation profile**,
+configures the login account, public keys and port. **Installation profile**,
 **New host settings**, **Network and DNS**, **Target swapfile**, **Disk and boot**
 and **Resources and logs** configure the remaining plan fields. Review shows the
 complete effective plan before any destructive action.
@@ -247,9 +247,9 @@ only expose stable storage slots.
 
 Public-key sources can be inline values, absolute public-key files, HTTPS URLs,
 `github:USER` or `gitlab:USER`. The host resolves and validates keys before
-handoff. The default `admin` account has passwordless sudo with direct root SSH
-disabled. Choose another account or explicitly select root for root key-only
-access. The account and port apply in Live and on the installed target.
+handoff. The default login is `root` with SSH keys only. An explicit non-root
+username disables direct root SSH and grants passwordless sudo to that user.
+The same account and port apply in Live and on the installed target.
 Read-only inspection and cancellation need no keys.
 
 The TUI can invoke native `ssh-keygen` with a passphrase. Only its public key
@@ -298,7 +298,7 @@ Linux does not expose the loaded image's identity. Review the native init and
 kexec state at the console before rebooting.
 
 From the Alpine Live console or recovery SSH, run `/rustaller-worker reset` as
-root. The default SSH account can use `sudo /rustaller-worker reset`. Before disk
+root. If you chose a non-root login, run `sudo /rustaller-worker reset`. Before disk
 erasure it marks the operation cancelled and verifies the recorded disk identity,
 partition table ID and firmware mode. Confirm the original firmware boot path at
 the console and reboot manually to return.
@@ -326,10 +326,9 @@ public keys and port belong to `InstallPlan`. `DeploymentManifest` carries
 source disk and network facts. The resolved Ethernet, MTU and resolver policy
 applies during Alpine Live as well as to the new target.
 
-Plan schema 12 removes the selectable kernel, Gentoo init, Btrfs configuration
-and password fields. Handoff uses the matching embedded worker runtime. If a
-saved plan is incompatible, regenerate it in the current TUI. Earlier
-plans are rejected before erasure.
+Plan schema 13 defaults an omitted username to `root`. Earlier plans must be
+regenerated so an implicit login cannot silently change privileges. Handoff
+uses the matching embedded worker runtime.
 
 ### Unified pipeline
 
@@ -476,10 +475,10 @@ checking for duplicates. The same account and port apply in
 Live and on the target. The SSH port is 1–65535 (default 22).
 
 The SSH daemon requires public-key authentication and disables password,
-keyboard-interactive and empty-password authentication. The default `admin`
-account and any explicitly selected non-root account get
-`PermitRootLogin no` and validated passwordless administrative sudo.
-Explicitly selecting `root` sets `PermitRootLogin prohibit-password`.
+keyboard-interactive and empty-password authentication. The default `root`
+login sets `PermitRootLogin prohibit-password` and needs no additional user or
+sudo rule. An explicit non-root account gets `PermitRootLogin no` and validated
+passwordless sudo.
 The native daemon checks syntax and effective policy before starting Live SSH
 and before the target reboots. Client-side private-key passphrases remain usable.
 
@@ -615,9 +614,8 @@ block devices or partition/reboot the development host.
 
 The host validates every resolved SSH public key before handoff. Only public
 keys enter the bounded private plan. Native `ssh-keygen` handles private-key
-passphrase entry. Root can connect over SSH only when explicitly selected as
-the account. The default `admin` and other non-root administrators get
-validated passwordless sudo with direct root SSH disabled. Before starting Live
+passphrase entry. Check every inherited key before confirmation. Each accepted
+key grants direct root login by default. Before starting Live
 SSH or booting the target, Rustaller checks the
 native daemon's syntax and effective public-key-only policy. Authorized keys,
 sudoers entries and plan files use restrictive ownership and modes.

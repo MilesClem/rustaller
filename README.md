@@ -38,11 +38,13 @@ sudo ./rustaller-x86_64-linux-musl
 首次使用可按以下顺序操作：
 
 1. **Install a system**：选择目标发行版。
-2. **Account and SSH**：设置管理员；未提供公钥时，默认读取原系统 root 账户的 `authorized_keys`。
+2. 在 **Account and SSH** 中核对登录账户和公钥。默认使用 `root`，未提供公钥时读取原系统 root 账户的 `authorized_keys`。
 3. 配置磁盘、网络、DNS、swap 等选项。
 4. **Review installation**：核对完整计划。
 5. 运行只读预检，输入与目标磁盘绑定的确认令牌。
 6. 程序进入 Alpine Live 完成安装，成功后重启一次。
+
+Alpine Live 和新系统默认仅允许通过公钥以 `root` 登录。请确认每把继承的公钥都应拥有 root 权限。若手动指定普通用户名，工具会禁用 root 直接登录，并为所选用户配置免密 sudo。
 
 ## 设计要点
 

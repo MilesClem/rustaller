@@ -15,11 +15,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustaller::config::{DnsMode, ExplicitNetwork, Ipv6Policy, RootFilesystem};
-use rustaller::model::{InstallPlan, Target};
+use rustaller::model::{DEFAULT_ACCOUNT, InstallPlan, Target};
 use rustaller::postinstall::required_kernel;
 
 const HELP: &str = "Usage: cargo xtask vm-acceptance ACTION [OPTIONS]\n\nActions:\n  smoke           BIOS/UEFI Alpine Live boot smoke, not an installation test\n  prepare-source  Provision a disposable Debian Cloud source for kexec tests\n  install         Reinstall disposable source overlays and verify target boots\n\nCommon options:\n  --tools PATH       Extracted Debian QEMU/OVMF/xorriso root\n  --accel MODE       tcg|kvm (default tcg; no automatic fallback)\n  --memory-mib N     Guest RAM in MiB (512-65536; default 3072)\n  --output PATH      New private result directory (must not exist)\n  --firmware MODE    bios|efi|both (default both)
-  --machine MODE      pc|q35 (default q35)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|admin|alternating (default alternating)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
+  --machine MODE      pc|q35 (default q35)\n  --timeout SECONDS  Per-case deadline (default 1800)\n\nSmoke: --iso FILE --sha256 HEX\nSource/install: --base FILE --sha512 HEX --key FILE --public-key FILE\n  --disk-bus BUS     virtio-blk|virtio-scsi|sata|nvme|pvscsi (default virtio-blk)\nInstall: --installer STATIC_ELF --target alpine|debian|arch|gentoo|all\n  --filesystem FS   xfs|ext4|all (default xfs)\n  --account MODE    root|user|alternating (default root)\n  --kernel-update B  yes|no (default no); upgrade, regenerate, reboot, verify\n  --ipv6-acceptance  off|local|external static dual-stack checks\n  --reset-check B   yes|no (default no); verify held cancellation before install\n  --boot-size-mib N  FAT32 capacity (512-4096); consider 1024 for upgrades\n  --root-size-mib N  Optional bounded root partition for large sparse disks\n  --keep-disks B     yes|no (default no); retain successful guest overlays\n  --disk-size-gib N  Optional sparse overlay expansion (3072 tests BIOS/GPT)\n\nAll disk files and EFI variables are fresh disposable copies. No host devices,\nnetwork-policy changes, host reboot, or privileged mounts are used.\n";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Firmware {
@@ -291,20 +291,21 @@ impl Options {
             _ => Err("filesystem must be xfs, ext4 or all".into()),
         }
     }
-    fn admin_account(&self, firmware: Firmware, filesystem: &str) -> Result<&'static str, String> {
+    fn login_account(&self, firmware: Firmware, filesystem: &str) -> Result<&'static str, String> {
+        const TEST_USER: &str = "rustaller-test";
         match self
             .values
             .get("--account")
             .map(String::as_str)
-            .unwrap_or("alternating")
+            .unwrap_or(DEFAULT_ACCOUNT)
         {
             "root" => Ok("root"),
-            "admin" => Ok("rustaller-admin"),
+            "user" => Ok(TEST_USER),
             "alternating" => match (firmware, filesystem) {
                 (Firmware::Bios, "xfs") | (Firmware::Efi, "ext4") => Ok("root"),
-                _ => Ok("rustaller-admin"),
+                _ => Ok(TEST_USER),
             },
-            _ => Err("account must be root, admin or alternating".into()),
+            _ => Err("account must be root, user or alternating".into()),
         }
     }
     fn kernel_update(&self) -> Result<bool, String> {
@@ -695,7 +696,7 @@ fn install_matrix(
                     target,
                     filesystem,
                     mode,
-                    options.admin_account(mode, filesystem)?,
+                    options.login_account(mode, filesystem)?,
                 ));
             }
         }
@@ -972,7 +973,7 @@ fn install_case(
     )?;
     let mut plan = InstallPlan::new(target);
     plan.target_disk = Some(bus.device().to_owned());
-    plan.username = Some(account.to_owned());
+    plan.username = (account != DEFAULT_ACCOUNT).then(|| account.to_owned());
     plan.ssh_port = Some(target_guest_port);
     plan.ssh_keys = vec![ssh_public_key.trim().to_owned()];
     plan.post_install.hostname = Some(format!("rustaller-{target_id}"));
@@ -2005,13 +2006,11 @@ impl Ssh {
     fn verify_key_only(&self, unauthorized: &Path, log: &Path) -> Result<(), String> {
         let auth = self.capture(&["id", "-un"], Duration::from_secs(8))?;
         if !auth.success || String::from_utf8_lossy(&auth.stdout).trim() != self.account {
-            return Err("authorized key did not authenticate as the selected administrator".into());
+            return Err("authorized key did not authenticate as the selected user".into());
         }
         let privileged = self.capture_root(&["id", "-u"], Duration::from_secs(8))?;
         if !privileged.success || String::from_utf8_lossy(&privileged.stdout).trim() != "0" {
-            return Err(
-                "installed administrator cannot run privileged commands without a password".into(),
-            );
+            return Err("installed user cannot run privileged commands without a password".into());
         }
         let connection = format!("user={},host=localhost,addr=127.0.0.1", self.account);
         let effective = self.capture_root(
@@ -2550,21 +2549,28 @@ mod tests {
         assert!(options.disk_bus().is_err());
     }
     #[test]
-    fn account_assignment_covers_both_modes_per_filesystem_and_firmware() {
+    fn account_defaults_to_root_and_allows_explicit_test_modes() {
         let mut options = Options::parse(&["install".into()]).unwrap();
         for (mode, filesystem, account) in [
             (Firmware::Bios, "xfs", "root"),
             (Firmware::Efi, "ext4", "root"),
-            (Firmware::Bios, "ext4", "rustaller-admin"),
-            (Firmware::Efi, "xfs", "rustaller-admin"),
+            (Firmware::Bios, "ext4", "rustaller-test"),
+            (Firmware::Efi, "xfs", "rustaller-test"),
         ] {
-            assert_eq!(options.admin_account(mode, filesystem).unwrap(), account);
+            assert_eq!(options.login_account(mode, filesystem).unwrap(), "root");
+            options
+                .values
+                .insert("--account".into(), "alternating".into());
+            assert_eq!(options.login_account(mode, filesystem).unwrap(), account);
+            options.values.remove("--account");
         }
-        options.values.insert("--account".into(), "admin".into());
+        options.values.insert("--account".into(), "user".into());
         assert_eq!(
-            options.admin_account(Firmware::Bios, "xfs").unwrap(),
-            "rustaller-admin"
+            options.login_account(Firmware::Bios, "xfs").unwrap(),
+            "rustaller-test"
         );
+        options.values.insert("--account".into(), "invalid".into());
+        assert!(options.login_account(Firmware::Bios, "xfs").is_err());
         for removed in ["--kernel", "--gentoo-init", "--password", "--root-password"] {
             assert!(Options::parse(&["install".into(), removed.into(), "any".into()]).is_err());
         }

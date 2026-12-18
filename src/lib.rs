@@ -50,7 +50,7 @@ pub mod targets {
     pub mod rolling;
 }
 
-pub const RUNTIME_VERSION: &str = "RUSTALLER-CONFIG-20261125-12";
+pub const RUNTIME_VERSION: &str = "RUSTALLER-CONFIG-20261218-13";
 pub const PACKAGE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub mod worker {
     pub mod args;

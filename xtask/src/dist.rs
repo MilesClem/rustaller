@@ -130,7 +130,7 @@ This build contains kexec handoff and disk-erasing installation actions. Full fo
 - TUI enabled: {}.
 - Automatic installation runs through Alpine Live with these fixed target policies.
 {targets}- Minimal is the default footprint. Source PID 1 must be systemd or openrc-init. Use a verified Ethernet policy or explicit MAC-bound addressing.
-- Installation and Live rescue require SSH public keys. The default login is `{}` with sudo access. Root SSH access can be selected explicitly in Account and SSH.
+- Installation and Live rescue default to `{}` with SSH public keys only. Choosing a different username disables direct root SSH and enables passwordless sudo for that account.
 - Run `rustaller` without arguments in an interactive terminal. The main menu includes installation, read-only host inspection, cancellation of installer preparation, and help.
 - System tools > Inspect this host is read-only. An installation requires exact identity-bound confirmation.
 - System tools > Cancel installer preparation cancels held preparation before handoff.

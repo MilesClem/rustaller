@@ -219,7 +219,6 @@ mod live_install {
     }
     fn plan(target: Target) -> InstallPlan {
         let mut plan = InstallPlan::new(target);
-        plan.username = Some("root".into());
         plan.ssh_keys = vec![crate::support::PUBLIC_KEY.into()];
         plan
     }

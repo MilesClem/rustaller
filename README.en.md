@@ -43,14 +43,15 @@ sudo ./rustaller-x86_64-linux-musl
 A first run follows the same deliberate sequence every time:
 
 1. **Install a system**: choose the target distribution.
-2. **Account and SSH**: select an administrator; if no key is supplied, the source root account's `authorized_keys` is used.
+2. Review the login and public keys under **Account and SSH**. Without a supplied key, Rustaller reads the source root account's `authorized_keys`.
 3. Configure disk, networking, DNS, swap and optional settings.
 4. **Review installation**: inspect the complete plan.
 5. Run read-only preflight and enter the token bound to the selected disk.
 6. Rustaller enters Alpine Live, installs the target, and reboots once on success.
 
-The default `admin` account permits public-key authentication only and has
-passwordless sudo. Direct root SSH is disabled unless explicitly selected.
+Alpine Live and the installed system default to `root` with SSH keys only.
+Check that every inherited key should have root access. Choosing another username
+disables direct root SSH and enables passwordless sudo for the selected user.
 Private keys never enter the installation plan and are not copied to the target.
 
 ## Design principles

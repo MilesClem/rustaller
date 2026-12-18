@@ -89,10 +89,18 @@ fn render(wizard: &mut Wizard, width: u16, height: u16) -> String {
     }
     text
 }
-fn assert_valid_plan(wizard: &Wizard, args: &[&str]) {
+fn default_login_plan(wizard: &Wizard, target: &str) -> Box<rustaller::model::InstallPlan> {
     let plan = wizard.build_plan().unwrap();
-    plan.validate().unwrap();
-    assert_eq!(plan.target.to_string().to_ascii_lowercase(), args[0]);
+    plan.validate_install_credentials().unwrap();
+    assert_eq!(plan.target.to_string().to_ascii_lowercase(), target);
+    assert_eq!(plan.account_name(), "root");
+    assert!(
+        wizard
+            .summary()
+            .join("\n")
+            .contains("Root SSH login: public key only")
+    );
+    plan
 }
 
 #[test]
@@ -395,27 +403,19 @@ fn tcp_and_swap_submenus_use_shared_validation_and_inactive_swap_values_are_igno
         press(&mut wizard, KeyCode::Enter);
         set(&mut wizard, Field::SwapSize, "2048");
         set(&mut wizard, Field::Swappiness, "10");
-        assert_valid_plan(
-            &wizard,
-            &[
-                target,
-                "--username=admin",
-                "--ssh-key",
-                KEY_SOURCE,
-                "--ssh-port=22",
-                "--tcp-congestion=bbr",
-                "--qdisc=fq",
-                "--tcp-buffer-mib=64",
-                "--somaxconn=8192",
-                "--syn-backlog=8192",
-                "--netdev-backlog=16384",
-                "--tcp-mtu-probing=1",
-                "--tcp-fastopen=3",
-                "--tcp-syncookies=1",
-                "--swapfile-mib=2048",
-                "--swappiness=10",
-            ],
-        );
+        let plan = default_login_plan(&wizard, target);
+        let network = &plan.system.network;
+        assert_eq!(network.congestion.as_str(), "bbr");
+        assert_eq!(network.qdisc.as_str(), "fq");
+        assert_eq!(network.buffer_mib, Some(64));
+        assert_eq!(network.somaxconn, Some(8192));
+        assert_eq!(network.syn_backlog, Some(8192));
+        assert_eq!(network.netdev_backlog, Some(16384));
+        assert_eq!(network.mtu_probing, Some(1));
+        assert_eq!(network.fastopen, Some(3));
+        assert_eq!(network.syncookies, Some(true));
+        assert_eq!(plan.system.swap.size_mib, Some(2048));
+        assert_eq!(plan.system.swap.swappiness, Some(10));
         assert!(wizard.summary().join("\n").contains("2048 MiB"));
         set(&mut wizard, Field::SwapSize, "0");
         assert!(wizard.build_plan().is_err());
@@ -606,11 +606,10 @@ fn drafts_survive_back_navigation_and_switching_targets_without_cross_target_opt
 }
 
 #[test]
-fn all_automatic_targets_match_plan_plan_including_multiple_keys_and_host_fields() {
+fn all_automatic_targets_default_to_root_with_multiple_keys_and_host_fields() {
     for (index, target) in [(0, "alpine"), (1, "debian"), (2, "arch"), (3, "gentoo")] {
         let mut wizard = wizard();
         choose(&mut wizard, index);
-        set(&mut wizard, Field::Username, "admin");
         set(&mut wizard, Field::Hostname, "my-vps");
         set(&mut wizard, Field::Timezone, "Etc/UTC");
         set(&mut wizard, Field::Disk, "/dev/vda");
@@ -620,33 +619,16 @@ fn all_automatic_targets_match_plan_plan_including_multiple_keys_and_host_fields
         wizard.draft_mut().hold = Some(2);
         wizard.draft_mut().debug = true;
         wizard.draft_mut().keys = vec![TextValue::new(PUBLIC_KEY), TextValue::new("github:alice")];
-        assert_valid_plan(
-            &wizard,
-            &[
-                target,
-                "--username",
-                "admin",
-                "--ssh-port",
-                "2200",
-                "--target-disk",
-                "/dev/vda",
-                "--frpc-config",
-                "/root/frpc.toml",
-                "--hostname",
-                "my-vps",
-                "--timezone",
-                "Etc/UTC",
-                "--force-boot-mode",
-                "efi",
-                "--hold",
-                "2",
-                "--debug",
-                "--ssh-key",
-                PUBLIC_KEY,
-                "--ssh-key",
-                "github:alice",
-            ],
-        );
+        let plan = default_login_plan(&wizard, target);
+        assert_eq!(plan.ssh_port, Some(2200));
+        assert_eq!(plan.ssh_keys, [PUBLIC_KEY, "github:alice"]);
+        assert_eq!(plan.target_disk.as_deref(), Some("/dev/vda"));
+        assert_eq!(plan.frpc_config.as_deref(), Some("/root/frpc.toml"));
+        assert_eq!(plan.post_install.hostname.as_deref(), Some("my-vps"));
+        assert_eq!(plan.post_install.timezone.as_deref(), Some("Etc/UTC"));
+        assert_eq!(plan.force_boot_mode, Some(BootMode::Efi));
+        assert_eq!(plan.hold, Some(2));
+        assert!(plan.debug);
     }
 }
 
@@ -655,20 +637,10 @@ fn rescue_and_manual_targets_match_plan_and_hide_installation_categories() {
     let mut wizard = wizard();
     choose(&mut wizard, 4);
     credentials(&mut wizard);
-    assert_valid_plan(
-        &wizard,
-        &[
-            "alpine",
-            "--username",
-            "admin",
-            "--ssh-port",
-            "22",
-            "--ssh-key",
-            KEY_SOURCE,
-            "--hold",
-            "1",
-        ],
-    );
+    let plan = default_login_plan(&wizard, "alpine");
+    assert!(plan.is_rescue());
+    assert_eq!(plan.ssh_port, Some(22));
+    assert_eq!(plan.ssh_keys, [KEY_SOURCE]);
     assert!(
         !wizard
             .entries()
@@ -741,7 +713,7 @@ fn username_and_option_like_values_cannot_hijack_shared_parser() {
         set(&mut wizard, Field::Username, username);
         assert!(wizard.build_plan().is_err());
     }
-    set(&mut wizard, Field::Username, "admin");
+    set(&mut wizard, Field::Username, "root");
     set(&mut wizard, Field::Frpc, "--help");
     let plan = wizard.build_plan().unwrap();
     assert_eq!(plan.frpc_config.as_deref(), Some("--help"));
@@ -869,26 +841,20 @@ fn minimal_and_dns_submenus_match_plan_for_all_four_targets() {
         press(&mut wizard, KeyCode::Enter);
         wizard.paste("example.internal");
         press(&mut wizard, KeyCode::Enter);
-        assert_valid_plan(
-            &wizard,
-            &[
-                target,
-                "--username",
-                "admin",
-                "--ssh-key",
-                KEY_SOURCE,
-                "--ssh-port",
-                "22",
-                "--minimal",
-                "--with-tools",
-                "--keep-docs",
-                "--keep-package-cache",
-                "--dns",
-                "1.1.1.1,2606:4700:4700::1111",
-                "--dns-search",
-                "example.internal",
-            ],
+        let plan = default_login_plan(&wizard, target);
+        assert_eq!(plan.system.profile, InstallProfile::Minimal);
+        assert!(plan.system.with_tools && plan.system.keep_docs && plan.system.keep_package_cache);
+        assert_eq!(plan.system.dns.mode, DnsMode::Static);
+        assert_eq!(
+            plan.system
+                .dns
+                .servers
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["1.1.1.1", "2606:4700:4700::1111"]
         );
+        assert_eq!(plan.system.dns.search_domains, ["example.internal"]);
         press(&mut wizard, KeyCode::Esc);
         press(&mut wizard, KeyCode::F(2));
         let summary = wizard.summary().join("\n");
@@ -935,20 +901,12 @@ fn explicit_network_tui_builds_the_same_dual_stack_policy_as_plan() {
     set(&mut wizard, Field::Ipv6Gateway, "fe80::1");
     focus(&mut wizard, |action| matches!(action, Action::ToggleDhcp4));
     press(&mut wizard, KeyCode::Enter);
-    assert_valid_plan(
-        &wizard,
-        &[
-            "debian",
-            "--username=admin",
-            "--ssh-key",
-            KEY_SOURCE,
-            "--ssh-port=22",
-            "--network-mac=52:54:00:12:34:56",
-            "--dhcp4",
-            "--ipv6-address=2001:db8::15/64",
-            "--ipv6-gateway=fe80::1",
-        ],
-    );
+    let plan = default_login_plan(&wizard, "debian");
+    let network = plan.system.explicit_network.as_ref().unwrap();
+    assert_eq!(network.mac, "52:54:00:12:34:56");
+    assert!(network.dhcp4);
+    assert_eq!(network.ipv6_address.as_deref(), Some("2001:db8::15/64"));
+    assert_eq!(network.ipv6_gateway.as_deref(), Some("fe80::1"));
 }
 
 #[test]
@@ -1356,15 +1314,9 @@ fn ext4_and_boot_size_tui_fields_use_shared_validation_and_target_drafts() {
         credentials(&mut wizard);
         wizard.draft_mut().root_filesystem = RootFilesystem::Ext4;
         set(&mut wizard, Field::BootSize, "1024");
-        let args = [
-            super::state::CHOICES[index].1,
-            "--username=admin",
-            "--ssh-key",
-            KEY_SOURCE,
-            "--filesystem=ext4",
-            "--boot-size-mib=1024",
-        ];
-        assert_valid_plan(&wizard, &args);
+        let plan = default_login_plan(&wizard, super::state::CHOICES[index].1);
+        assert_eq!(plan.system.root_filesystem, RootFilesystem::Ext4);
+        assert_eq!(plan.system.boot_size_mib, Some(1024));
         assert!(wizard.validate_input(Field::BootSize, "511").is_err());
         set(&mut wizard, Field::BootSize, "511");
         assert_eq!(wizard.invalid_field(), Some(Field::BootSize));

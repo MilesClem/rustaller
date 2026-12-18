@@ -133,8 +133,10 @@ missing procfs fields or unavailable affinity/OS-state checks never raise it.
 `InstallPlan` holds resolved public keys and typed `SystemConfig`/`PostInstallConfig`.
 `DeploymentManifest` separately records disk identity and validated source
 network facts. Handoff encoding is bounded and rejects incompatible versions.
-Plan schema 12 represents the fixed kernel and init policy through the target
-and has no password or Btrfs options. Earlier plan schemas require regeneration.
+Plan schema 13 uses `root` for an omitted username in Live and on the target.
+Earlier plans require regeneration to avoid changing the privilege of an implicit
+login. The target fixes the kernel and init policy. No password or Btrfs fields
+are present.
 The embedded worker matches the host runtime.
 
 - `host/network.rs`: observe source addresses, applied policy and supported routing;
@@ -514,9 +516,9 @@ case also checks direct root SSH denial and non-interactive sudo.
 
 `--filesystem all --target all --firmware both` runs 16 base cases (four
 distributions, XFS and ext4, SeaBIOS and OVMF). Each distro uses the fixed
-[kernel and init policy](GUIDE.md#requirements). `--account alternating`
-is the default and exercises both account policies. `--account root` or
-`--account admin` forces one policy across the selected cases.
+[kernel and init policy](GUIDE.md#requirements). The default `--account root`
+exercises the default login. Use `--account user` to test the non-root path or
+`--account alternating` to exercise both policies across the matrix.
 `--boot-size-mib 1024` (512–4096) allows acceptance of larger images/generations.
 `--disk-size-gib 3072 --firmware bios` expands only a fresh sparse overlay to
 exercise the three-partition GPT case.

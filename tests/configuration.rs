@@ -237,7 +237,6 @@ mod system_config {
     #[test]
     fn minimal_plan_options_roundtrip_and_old_plan_schemas_fail_closed() {
         let mut plan = InstallPlan::new(Target::Debian);
-        plan.username = Some("admin".into());
         plan.ssh_keys = vec![crate::support::TEST_PUBLIC_KEY.into()];
         plan.system.profile = InstallProfile::Minimal;
         plan.system.with_tools = true;
@@ -281,6 +280,13 @@ mod system_config {
             let packages = profile::package_plan(&original, BootMode::Bios, &[]).unwrap();
             assert!(packages.strip_docs);
             assert!(packages.clear_package_cache);
+            assert!(
+                !packages
+                    .bootstrap_packages
+                    .iter()
+                    .chain(&packages.later_packages)
+                    .any(|package| package == "sudo" || package.ends_with("/sudo"))
+            );
             assert!(
                 packages
                     .bootstrap_packages
@@ -335,7 +341,7 @@ mod system_config {
         for filesystem in RootFilesystem::ALL.iter().copied() {
             let mut selected = InstallPlan::new(Target::Debian);
             selected.system.root_filesystem = filesystem;
-            selected.username = Some("admin".into());
+            selected.username = Some("alice".into());
             let packages = debian::apt_package_list_for_plan(&selected, &[]).unwrap();
             assert_eq!(
                 packages.iter().any(|p| p == "xfsprogs"),

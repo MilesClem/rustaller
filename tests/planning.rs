@@ -6,7 +6,6 @@ use support::TEST_PUBLIC_KEY;
 
 fn plan(target: Target) -> InstallPlan {
     let mut plan = InstallPlan::new(target);
-    plan.username = Some("admin".into());
     plan.ssh_keys = vec![TEST_PUBLIC_KEY.into()];
     plan
 }
@@ -17,6 +16,16 @@ fn plans_roundtrip_for_every_target_and_reject_incompatible_schemas() {
         let selected = plan(target);
         let decoded = decode_plan(&encode_plan(&selected).unwrap()).unwrap();
         assert_eq!(decoded, selected);
+        assert_eq!(decoded.account_name(), "root");
+        let mut old = encode_plan(&selected).unwrap();
+        let offset = b"RINSTALL\0".len();
+        old[offset..offset + 2].copy_from_slice(&12_u16.to_le_bytes());
+        assert_eq!(
+            decode_plan(&old),
+            Err(PlanCodecError::InvalidPlan(PlanError::UnsupportedSchema(
+                12
+            )))
+        );
     }
     for schema in [1_u16, 2, 3, 4, rustaller::model::CURRENT_SCHEMA_VERSION + 1] {
         let mut bytes = b"RINSTALL\0".to_vec();
@@ -57,8 +66,9 @@ fn credentials_require_public_keys_and_valid_accounts() {
             "ssh-ed25519 not-a-key"
         ));
         selected.ssh_keys = vec![TEST_PUBLIC_KEY.into()];
-        selected.username = Some("root".into());
+        selected.username = Some("alice".into());
         selected.validate_install_credentials().unwrap();
+        assert_eq!(selected.account_name(), "alice");
     }
 }
 

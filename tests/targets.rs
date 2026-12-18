@@ -52,6 +52,7 @@ mod debian {
     fn apt_install_order_and_package_selection_preserve_dhcpcd_and_systemd_init() {
         let firmware = vec!["firmware-linux".to_owned()];
         let mut plan = InstallPlan::new(Target::Debian);
+        plan.username = Some("alice".into());
         let packages = apt_package_list_for_plan(&plan, &firmware).unwrap();
         assert_eq!(
             packages,
@@ -69,7 +70,7 @@ mod debian {
                 "firmware-linux"
             ]
         );
-        plan.username = Some("root".into());
+        plan.username = None;
         plan.system.root_filesystem = RootFilesystem::Ext4;
         let root = apt_package_list_for_plan(&plan, &[]).unwrap();
         assert!(root.iter().any(|name| name == "e2fsprogs"));
@@ -303,7 +304,7 @@ mod target_config {
     #[test]
     fn pacstrap_installs_only_userspace_and_the_selected_filesystem_tools() {
         let firmware = vec!["intel-ucode".to_owned()];
-        let xfs = packages::pacstrap_packages(RootFilesystem::Xfs, "admin", &firmware);
+        let xfs = packages::pacstrap_packages(RootFilesystem::Xfs, "alice", &firmware);
         for required in [
             "base",
             "dosfstools",
@@ -358,6 +359,7 @@ mod target_config {
     fn gentoo_keeps_openrc_network_and_binary_kernel_and_selected_filesystem_tools() {
         let firmware = vec!["sys-kernel/linux-firmware".to_owned()];
         let mut plan = InstallPlan::new(Target::Gentoo);
+        plan.username = Some("alice".into());
         let xfs = packages::emerge_package_set_for_plan(&plan, &firmware).unwrap();
         for atom in [
             "sys-kernel/gentoo-kernel-bin",
@@ -377,7 +379,7 @@ mod target_config {
             !xfs.iter()
                 .any(|name| name.contains("systemd") || name.ends_with("e2fsprogs"))
         );
-        plan.username = Some("root".into());
+        plan.username = None;
         plan.system.root_filesystem = RootFilesystem::Ext4;
         let ext4 = packages::emerge_package_set_for_plan(&plan, &[]).unwrap();
         assert!(ext4.iter().any(|name| name == "sys-fs/e2fsprogs"));
