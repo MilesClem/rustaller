@@ -87,7 +87,7 @@ rushb_uefi_with_initrd_provider:
     // Stack layout (rsp is 16-byte aligned before every call):
     //   [rsp + 0..32]  : MS x64 shadow space
     //   [rsp + 32..40] : EFI_HANDLE (initialized to 0)
-    //   [rsp + 40..64] : Provider { load_file, data_ptr, data_len }
+    //   [rsp + 40..64] : Provider (load_file, data_ptr, data_len)
     //   [rsp + 144]    : 5th argument (start_ctx)
 
     mov r12, rcx                  // r12 = BootServices*
