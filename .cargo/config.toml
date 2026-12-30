@@ -2,6 +2,12 @@
 xtask = "run --package rustaller-xtask --"
 
 [target.x86_64-unknown-linux-musl]
-# Use a fixed-address static executable: static PIE still contains PT_DYNAMIC.
-# The release contract rejects both PT_INTERP and PT_DYNAMIC.
-rustflags = ["-C", "relocation-model=static"]
+# Fixed-address static executable (no PT_INTERP/PT_DYNAMIC) with size-oriented
+# codegen/linker pruning (no unwind tables, dead-section GC, no build-id).
+rustflags = [
+    "-C", "relocation-model=static",
+    "-C", "force-unwind-tables=no",
+    "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,--build-id=none",
+    "-C", "link-arg=-Wl,--no-eh-frame-hdr",
+]

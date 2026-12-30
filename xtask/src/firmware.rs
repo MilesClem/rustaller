@@ -28,6 +28,8 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
                 "-C",
                 "relocation-model=static",
                 "-C",
+                "force-unwind-tables=no",
+                "-C",
                 "link-arg=-nostdlib",
                 "-C",
                 "link-arg=-static",

@@ -34,8 +34,8 @@ name = "rustaller-worker"
 path = "src/bin/rustaller-worker.rs"
 
 [profile.release]
-lto = true
+lto = "fat"
 codegen-units = 1
-opt-level = "s"
+opt-level = "z"
 panic = "abort"
 strip = true

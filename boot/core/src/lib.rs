@@ -5,7 +5,6 @@
 extern crate alloc;
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use core::fmt;
-use serde::Deserialize;
 
 pub const MAX_CONFIG_BYTES: usize = 32 * 1024;
 pub const MAX_CMDLINE_BYTES: usize = 2047;
@@ -76,14 +75,11 @@ pub struct Entry {
     pub extra_cmdline: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Boot {
     pub default: String,
-    #[serde(alias = "timeout")]
     pub timeout_seconds: u8,
     pub serial: bool,
-    #[serde(alias = "baudrate")]
     pub serial_baudrate: u32,
 }
 impl Default for Boot {
@@ -97,23 +93,17 @@ impl Default for Boot {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Linux {
     pub root: String,
     pub rootfstype: String,
     pub rootflags: Option<String>,
-    #[serde(default = "read_write")]
     pub mode: String,
-    #[serde(default = "default_consoles")]
     pub consoles: Vec<String>,
-    #[serde(default, alias = "cmdline")]
     pub extra_cmdline: String,
     pub cmdline_override: Option<String>,
 }
-fn read_write() -> String {
-    "rw".into()
-}
+
 fn default_consoles() -> Vec<String> {
     alloc::vec!["ttyS0,115200n8".into(), "tty0".into()]
 }
@@ -125,26 +115,209 @@ pub struct Config {
     pub entries: Vec<Entry>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Document {
-    schema_version: Option<u32>,
-    default: Option<String>,
-    timeout: Option<u8>,
-    serial: Option<bool>,
-    baudrate: Option<u32>,
-    boot: Option<Boot>,
-    linux: Linux,
-    entries: BTreeMap<String, Paths>,
+struct Parser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Paths {
+
+impl<'a> Parser<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn syntax_err() -> Error {
+        Error("invalid config.toml syntax, field or type")
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn skip_hws(&mut self) {
+        while matches!(self.peek(), Some(b' ' | b'\t')) {
+            self.pos += 1;
+        }
+    }
+
+    fn skip_ws_and_comments(&mut self) {
+        loop {
+            match self.peek() {
+                Some(b' ' | b'\t' | b'\r' | b'\n') => self.pos += 1,
+                Some(b'#') => {
+                    while let Some(b) = self.peek() {
+                        self.pos += 1;
+                        if b == b'\n' {
+                            break;
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+    }
+
+    fn expect_eol(&mut self) -> Result<(), Error> {
+        self.skip_hws();
+        if self.peek() == Some(b'#') {
+            while let Some(b) = self.peek() {
+                self.pos += 1;
+                if b == b'\n' {
+                    return Ok(());
+                }
+            }
+            return Ok(());
+        }
+        match self.peek() {
+            None => Ok(()),
+            Some(b'\n') => {
+                self.pos += 1;
+                Ok(())
+            }
+            Some(b'\r') => {
+                self.pos += 1;
+                if self.peek() == Some(b'\n') {
+                    self.pos += 1;
+                }
+                Ok(())
+            }
+            Some(_) => Err(Self::syntax_err()),
+        }
+    }
+
+    fn parse_bare_key(&mut self) -> Result<&'a str, Error> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(Self::syntax_err());
+        }
+        core::str::from_utf8(&self.bytes[start..self.pos]).map_err(|_| Self::syntax_err())
+    }
+
+    fn parse_string(&mut self) -> Result<String, Error> {
+        let quote = self.peek().ok_or_else(Self::syntax_err)?;
+        if quote != b'"' && quote != b'\'' {
+            return Err(Self::syntax_err());
+        }
+        self.pos += 1;
+        let mut out = String::new();
+        while let Some(b) = self.peek() {
+            self.pos += 1;
+            if b == quote {
+                return Ok(out);
+            }
+            if b == b'\n' || b == b'\r' {
+                return Err(Self::syntax_err());
+            }
+            if quote == b'"' && b == b'\\' {
+                let esc = self.peek().ok_or_else(Self::syntax_err)?;
+                self.pos += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    _ => return Err(Self::syntax_err()),
+                }
+            } else if b.is_ascii() {
+                out.push(char::from(b));
+            } else {
+                return Err(Self::syntax_err());
+            }
+        }
+        Err(Self::syntax_err())
+    }
+
+    fn parse_u32(&mut self) -> Result<u32, Error> {
+        let start = self.pos;
+        let mut value: u32 = 0;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() {
+                self.pos += 1;
+                value = value
+                    .checked_mul(10)
+                    .and_then(|v| v.checked_add(u32::from(b - b'0')))
+                    .ok_or_else(Self::syntax_err)?;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(Self::syntax_err());
+        }
+        Ok(value)
+    }
+
+    fn parse_bool(&mut self) -> Result<bool, Error> {
+        let rest = &self.bytes[self.pos..];
+        if rest.starts_with(b"true") {
+            self.pos += 4;
+            Ok(true)
+        } else if rest.starts_with(b"false") {
+            self.pos += 5;
+            Ok(false)
+        } else {
+            Err(Self::syntax_err())
+        }
+    }
+
+    fn parse_string_array(&mut self) -> Result<Vec<String>, Error> {
+        if self.peek() != Some(b'[') {
+            return Err(Self::syntax_err());
+        }
+        self.pos += 1;
+        let mut items = Vec::new();
+        loop {
+            self.skip_ws_and_comments();
+            if self.peek() == Some(b']') {
+                self.pos += 1;
+                return Ok(items);
+            }
+            items.push(self.parse_string()?);
+            self.skip_ws_and_comments();
+            match self.peek() {
+                Some(b',') => self.pos += 1,
+                Some(b']') => {
+                    self.pos += 1;
+                    return Ok(items);
+                }
+                _ => return Err(Self::syntax_err()),
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct RawEntryFields {
     version: Option<String>,
-    kernel: String,
-    initrds: Vec<String>,
-    #[serde(alias = "cmdline")]
+    kernel: Option<String>,
+    initrds: Option<Vec<String>>,
     extra_cmdline: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Top,
+    Boot,
+    Linux,
+    Entry,
+}
+
+fn set_once<T>(slot: &mut Option<T>, value: T) -> Result<(), Error> {
+    if slot.is_some() {
+        return Err(Parser::syntax_err());
+    }
+    *slot = Some(value);
+    Ok(())
 }
 
 impl Config {
@@ -152,43 +325,192 @@ impl Config {
         if text.len() > MAX_CONFIG_BYTES {
             return Err(Error("config.toml exceeds 32 KiB"));
         }
-        let document: Document =
-            toml::from_str(text).map_err(|_| Error("invalid config.toml syntax, field or type"))?;
-        if document.schema_version.is_some_and(|v| v != 1) {
+        let mut parser = Parser::new(text);
+        let mut section = Section::Top;
+        let mut seen_boot = false;
+        let mut seen_linux = false;
+
+        let mut schema_version: Option<u32> = None;
+        let mut top_default: Option<String> = None;
+        let mut top_timeout: Option<u32> = None;
+        let mut top_serial: Option<bool> = None;
+        let mut top_baudrate: Option<u32> = None;
+
+        let mut boot_default: Option<String> = None;
+        let mut boot_timeout: Option<u32> = None;
+        let mut boot_serial: Option<bool> = None;
+        let mut boot_baudrate: Option<u32> = None;
+
+        let mut root: Option<String> = None;
+        let mut rootfstype: Option<String> = None;
+        let mut rootflags: Option<String> = None;
+        let mut mode: Option<String> = None;
+        let mut consoles: Option<Vec<String>> = None;
+        let mut extra_cmdline: Option<String> = None;
+        let mut cmdline_override: Option<String> = None;
+
+        let mut entry_map: BTreeMap<String, RawEntryFields> = BTreeMap::new();
+        let mut current_entry: Option<String> = None;
+
+        loop {
+            parser.skip_ws_and_comments();
+            let Some(ch) = parser.peek() else {
+                break;
+            };
+            if ch == b'[' {
+                parser.pos += 1;
+                let start = parser.pos;
+                while let Some(b) = parser.peek() {
+                    if b == b']' || b == b'\n' || b == b'\r' {
+                        break;
+                    }
+                    parser.pos += 1;
+                }
+                if parser.peek() != Some(b']') {
+                    return Err(Parser::syntax_err());
+                }
+                let header = core::str::from_utf8(&parser.bytes[start..parser.pos])
+                    .map_err(|_| Parser::syntax_err())?
+                    .trim();
+                parser.pos += 1;
+                parser.expect_eol()?;
+                if header == "boot" {
+                    if seen_boot {
+                        return Err(Parser::syntax_err());
+                    }
+                    seen_boot = true;
+                    section = Section::Boot;
+                    current_entry = None;
+                } else if header == "linux" {
+                    if seen_linux {
+                        return Err(Parser::syntax_err());
+                    }
+                    seen_linux = true;
+                    section = Section::Linux;
+                    current_entry = None;
+                } else if let Some(name) = header.strip_prefix("entries.") {
+                    if name.is_empty()
+                        || !name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                        || entry_map.contains_key(name)
+                    {
+                        return Err(Parser::syntax_err());
+                    }
+                    let owned = String::from(name);
+                    entry_map.insert(owned.clone(), RawEntryFields::default());
+                    current_entry = Some(owned);
+                    section = Section::Entry;
+                } else {
+                    return Err(Parser::syntax_err());
+                }
+                continue;
+            }
+
+            let key = parser.parse_bare_key()?;
+            parser.skip_hws();
+            if parser.peek() != Some(b'=') {
+                return Err(Parser::syntax_err());
+            }
+            parser.pos += 1;
+            parser.skip_hws();
+
+            match section {
+                Section::Top => match key {
+                    "schema_version" => set_once(&mut schema_version, parser.parse_u32()?)?,
+                    "default" => set_once(&mut top_default, parser.parse_string()?)?,
+                    "timeout" => set_once(&mut top_timeout, parser.parse_u32()?)?,
+                    "serial" => set_once(&mut top_serial, parser.parse_bool()?)?,
+                    "baudrate" => set_once(&mut top_baudrate, parser.parse_u32()?)?,
+                    _ => return Err(Parser::syntax_err()),
+                },
+                Section::Boot => match key {
+                    "default" => set_once(&mut boot_default, parser.parse_string()?)?,
+                    "timeout" | "timeout_seconds" => {
+                        set_once(&mut boot_timeout, parser.parse_u32()?)?
+                    }
+                    "serial" => set_once(&mut boot_serial, parser.parse_bool()?)?,
+                    "baudrate" | "serial_baudrate" => {
+                        set_once(&mut boot_baudrate, parser.parse_u32()?)?
+                    }
+                    _ => return Err(Parser::syntax_err()),
+                },
+                Section::Linux => match key {
+                    "root" => set_once(&mut root, parser.parse_string()?)?,
+                    "rootfstype" => set_once(&mut rootfstype, parser.parse_string()?)?,
+                    "rootflags" => set_once(&mut rootflags, parser.parse_string()?)?,
+                    "mode" => set_once(&mut mode, parser.parse_string()?)?,
+                    "consoles" => set_once(&mut consoles, parser.parse_string_array()?)?,
+                    "cmdline" | "extra_cmdline" => {
+                        set_once(&mut extra_cmdline, parser.parse_string()?)?
+                    }
+                    "cmdline_override" => set_once(&mut cmdline_override, parser.parse_string()?)?,
+                    _ => return Err(Parser::syntax_err()),
+                },
+                Section::Entry => {
+                    let name = current_entry.as_deref().ok_or_else(Parser::syntax_err)?;
+                    let fields = entry_map.get_mut(name).ok_or_else(Parser::syntax_err)?;
+                    match key {
+                        "version" => set_once(&mut fields.version, parser.parse_string()?)?,
+                        "kernel" => set_once(&mut fields.kernel, parser.parse_string()?)?,
+                        "initrds" => set_once(&mut fields.initrds, parser.parse_string_array()?)?,
+                        "cmdline" | "extra_cmdline" => {
+                            set_once(&mut fields.extra_cmdline, parser.parse_string()?)?
+                        }
+                        _ => return Err(Parser::syntax_err()),
+                    }
+                }
+            }
+            parser.expect_eol()?;
+        }
+
+        if schema_version.is_some_and(|v| v != 1) {
             return Err(Error("unsupported config.toml schema_version"));
         }
-        let mut boot = document.boot.unwrap_or_default();
-        if let Some(default) = document.default {
-            boot.default = default;
+        let mut boot = Boot::default();
+        if let Some(v) = top_default.or(boot_default) {
+            boot.default = v;
         }
-        if let Some(timeout) = document.timeout {
-            boot.timeout_seconds = timeout;
+        if let Some(v) = top_timeout.or(boot_timeout) {
+            boot.timeout_seconds =
+                u8::try_from(v).map_err(|_| Error("invalid boot timeout or serial baudrate"))?;
         }
-        if let Some(serial) = document.serial {
-            boot.serial = serial;
+        if let Some(v) = top_serial.or(boot_serial) {
+            boot.serial = v;
         }
-        if let Some(baudrate) = document.baudrate {
-            boot.serial_baudrate = baudrate;
+        if let Some(v) = top_baudrate.or(boot_baudrate) {
+            boot.serial_baudrate = v;
         }
         if boot.timeout_seconds > 60
             || !matches!(boot.serial_baudrate, 9600 | 19200 | 38400 | 57600 | 115200)
         {
             return Err(Error("invalid boot timeout or serial baudrate"));
         }
-        let entries = document
-            .entries
-            .into_iter()
-            .map(|(name, paths)| Entry {
+
+        let linux = Linux {
+            root: root.ok_or_else(Parser::syntax_err)?,
+            rootfstype: rootfstype.ok_or_else(Parser::syntax_err)?,
+            rootflags,
+            mode: mode.unwrap_or_else(|| "rw".into()),
+            consoles: consoles.unwrap_or_else(default_consoles),
+            extra_cmdline: extra_cmdline.unwrap_or_default(),
+            cmdline_override,
+        };
+
+        let mut entries = Vec::with_capacity(entry_map.len());
+        for (name, fields) in entry_map {
+            entries.push(Entry {
                 name,
-                version: paths.version,
-                kernel: paths.kernel,
-                initrds: paths.initrds,
-                extra_cmdline: paths.extra_cmdline,
-            })
-            .collect();
+                version: fields.version,
+                kernel: fields.kernel.ok_or_else(Parser::syntax_err)?,
+                initrds: fields.initrds.ok_or_else(Parser::syntax_err)?,
+                extra_cmdline: fields.extra_cmdline,
+            });
+        }
+
         let config = Self {
             boot,
-            linux: document.linux,
+            linux,
             entries,
         };
         validate_entries(&config.entries)?;
