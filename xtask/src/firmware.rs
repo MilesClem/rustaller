@@ -23,7 +23,7 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
                 "--target",
                 target,
                 "-p",
-                "rustaller-boot-bios",
+                "rushb-bios",
                 "--",
                 "-C",
                 "relocation-model=static",
@@ -56,10 +56,10 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
             .args(["-m", "elf_i386", "-Ttext", "0x7c00", "--oformat", "binary"])
             .arg(&obj)
             .arg("-o")
-            .arg(out.join("bios-mbr.bin")),
+            .arg(out.join("mbr.bin")),
         "BIOS bootstrap link",
     )?;
-    let elf = target_dir.join(target).join("release/rustaller-boot-bios");
+    let elf = target_dir.join(target).join("release/rushb-bios");
     let header = fs::read(&elf).map_err(|e| e.to_string())?;
     if header.get(..5) != Some(b"\x7fELF\x01")
         || header.get(18..20) != Some(&[3, 0])
@@ -71,15 +71,15 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
         Command::new(&objcopy)
             .args(["-O", "binary"])
             .arg(elf)
-            .arg(out.join("bios-stage2.bin")),
+            .arg(out.join("stage2.bin")),
         "BIOS stage extraction",
     )?;
-    let mbr = fs::read(out.join("bios-mbr.bin")).map_err(|e| e.to_string())?;
-    let stage = fs::read(out.join("bios-stage2.bin")).map_err(|e| e.to_string())?;
+    let mbr = fs::read(out.join("mbr.bin")).map_err(|e| e.to_string())?;
+    let stage = fs::read(out.join("stage2.bin")).map_err(|e| e.to_string())?;
     if mbr.len() != 440
         || mbr.get(400..408) != Some(b"RBBOOT01")
         || !(512..=0x69000).contains(&stage.len())
-        || !crate::contains_bytes(&stage, b"RUSTALLER-BOOT-BIOS-1")
+        || !crate::contains_bytes(&stage, b"RUSHB-BIOS-1")
     {
         return Err("invalid BIOS artifact size or schema".into());
     }
@@ -101,7 +101,7 @@ pub fn verify_efi(bytes: &[u8]) -> Result<(), String> {
         || word(pe + 4) != Some(0x8664)
         || word(pe + 24) != Some(0x20b)
         || word(pe + 24 + 68) != Some(10)
-        || !crate::contains_bytes(bytes, b"RUSTALLER-BOOT-UEFI-1")
+        || !crate::contains_bytes(bytes, b"RUSHB-UEFI-1")
     {
         return Err("expected Rustaller schema 1 x86-64 EFI application".into());
     }

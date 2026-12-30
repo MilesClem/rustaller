@@ -418,25 +418,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustaller"
+name = "rushb-bios"
 version = "0.1.0"
 dependencies = [
- "crossterm",
- "libc",
- "ratatui",
- "rustaller-boot-core",
- "sha2",
+ "rushb-core",
 ]
 
 [[package]]
-name = "rustaller-boot-bios"
-version = "0.1.0"
-dependencies = [
- "rustaller-boot-core",
-]
-
-[[package]]
-name = "rustaller-boot-core"
+name = "rushb-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -445,12 +434,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustaller-boot-uefi"
+name = "rushb-uefi"
 version = "0.1.0"
 dependencies = [
- "rustaller-boot-core",
+ "rushb-core",
  "uefi",
  "uefi-raw",
+]
+
+[[package]]
+name = "rustaller"
+version = "0.1.0"
+dependencies = [
+ "crossterm",
+ "libc",
+ "ratatui",
+ "rushb-core",
+ "sha2",
 ]
 
 [[package]]

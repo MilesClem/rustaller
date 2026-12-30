@@ -339,14 +339,14 @@ mod handoff {
             confirmation_for_plan(&mut rustaller::command::SystemRunner, plan, &manifest).unwrap();
         let boot_plan = rustaller::host::boot_facts::BootPlan::new(
             plan,
-            rustaller::host::boot_facts::BootFacts {
-                firmware: BootMode::Bios,
-                bios_vendor: "SeaBIOS".into(),
-                bios_version: "fixture".into(),
-                logical_sector_size: 512,
-                transport: rustaller::host::boot_facts::StorageTransport::VirtioBlk,
-                partition_table: "gpt".into(),
-            },
+            rustaller::host::boot_facts::BootFacts::from_parts(
+                BootMode::Bios,
+                "SeaBIOS".into(),
+                "fixture".into(),
+                512,
+                rustaller::host::boot_facts::StorageTransport::VirtioBlk,
+                "gpt".into(),
+            ),
         )
         .unwrap();
         HostDeployment {
@@ -896,7 +896,7 @@ mod inspection_preview {
         assert!(report.current.contains("Current bootloader: Unknown"));
         assert!(
             report.target.contains("count: 3")
-                && report.target.contains("rustaller-boot")
+                && report.target.contains("rushb")
                 && report.target.contains("Root: ext4 at /")
                 && report.target.contains("linux-image-cloud-amd64")
         );

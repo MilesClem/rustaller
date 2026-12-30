@@ -6,7 +6,7 @@ Rustaller is a TUI system installer for Linux amd64, derived from
 [bin456789/reinstall](https://github.com/bin456789/reinstall), written in Rust,
 and licensed under GPL-3.0-only. It inspects the source host, enters an in-memory
 Alpine Live environment through kexec, installs Alpine, Debian, Arch or Gentoo,
-and brings the new system up with Rustaller Boot.
+and brings the new system up with rushb.
 
 > **This development preview performs real disk erasure.**
 > Full four-distribution BIOS/UEFI acceptance is still in progress. Back up your

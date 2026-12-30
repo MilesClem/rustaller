@@ -4,7 +4,7 @@
 Rustaller 是一款面向 Linux amd64 的 TUI 系统重装工具，源自
 [bin456789/reinstall](https://github.com/bin456789/reinstall)，以 Rust 编写，遵循
 GPL-3.0-only 许可。它先审视现有主机，再经 kexec 进入内存中的 Alpine Live，
-安装 Alpine、Debian、Arch 或 Gentoo，并以统一的 Rustaller Boot 引导新系统。
+安装 Alpine、Debian、Arch 或 Gentoo，并以统一的 rushb 引导新系统。
 
 > **这是一项会擦除磁盘的开发预览工具。**
 > 完整四发行版 BIOS/UEFI 验收仍在进行。请先备份数据，并保留独立控制台或 VNC；

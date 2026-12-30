@@ -23,7 +23,7 @@ pub fn build(root: &Path, target: &str) -> Result<BundleArtifacts, String> {
     let manifest = root.join("Cargo.toml");
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
 
-    let payloads = target_dir.join("rustaller-boot-artifacts");
+    let payloads = target_dir.join("rushb-artifacts");
     fs::create_dir_all(&payloads).map_err(|e| e.to_string())?;
     let payloads = fs::canonicalize(payloads).map_err(|e| e.to_string())?;
     let efi_target = "x86_64-unknown-uefi";
@@ -36,19 +36,15 @@ pub fn build(root: &Path, target: &str) -> Result<BundleArtifacts, String> {
             "--target",
             efi_target,
             "-p",
-            "rustaller-boot-uefi",
+            "rushb-uefi",
         ])
         .status()
         .map_err(|e| e.to_string())?;
     if !status.success() {
         return Err("UEFI firmware build failed".into());
     }
-    let firmware = fs::read(artifact_path(
-        &target_dir,
-        efi_target,
-        "rustaller-boot-uefi.efi",
-    ))
-    .map_err(|e| e.to_string())?;
+    let firmware = fs::read(artifact_path(&target_dir, efi_target, "rushb-uefi.efi"))
+        .map_err(|e| e.to_string())?;
     crate::firmware::verify_efi(&firmware)?;
     fs::write(payloads.join("BOOTX64.EFI"), &firmware).map_err(|e| e.to_string())?;
     run_cargo_build(
@@ -56,15 +52,15 @@ pub fn build(root: &Path, target: &str) -> Result<BundleArtifacts, String> {
         root,
         &manifest,
         target,
-        "rustaller-boot-update",
+        "rushb-update",
         None,
         None,
         None,
     )?;
-    let helper = fs::read(artifact_path(&target_dir, target, "rustaller-boot-update"))
-        .map_err(|e| e.to_string())?;
+    let helper =
+        fs::read(artifact_path(&target_dir, target, "rushb-update")).map_err(|e| e.to_string())?;
     verify_x86_64_elf(&helper, true, rustaller::RUNTIME_VERSION).map_err(|e| e.to_string())?;
-    fs::write(payloads.join("rustaller-boot-update"), &helper).map_err(|e| e.to_string())?;
+    fs::write(payloads.join("rushb-update"), &helper).map_err(|e| e.to_string())?;
     crate::firmware::build_bios(root, &cargo, &target_dir, &payloads)?;
 
     run_cargo_build(
@@ -81,12 +77,7 @@ pub fn build(root: &Path, target: &str) -> Result<BundleArtifacts, String> {
     let worker = fs::read(&worker_path)
         .map_err(|error| format!("cannot read worker {}: {error}", worker_path.display()))?;
     let mut boot_digests = Vec::new();
-    for name in [
-        "BOOTX64.EFI",
-        "rustaller-boot-update",
-        "bios-mbr.bin",
-        "bios-stage2.bin",
-    ] {
+    for name in ["BOOTX64.EFI", "rushb-update", "mbr.bin", "stage2.bin"] {
         let bytes = fs::read(payloads.join(name)).map_err(|e| e.to_string())?;
         if !contains_bytes(&worker, &bytes) {
             return Err(format!("worker does not embed release artifact {name}"));
@@ -177,9 +168,9 @@ fn run_cargo_build(
         .arg(binary)
         .env_remove("REINSTALL_WORKER_ELF")
         .env_remove("REINSTALL_XTASK_BUNDLE");
-    command.env_remove("RUSTALLER_BOOT_ARTIFACT_DIR");
+    command.env_remove("RUSHB_ARTIFACT_DIR");
     if let Some(dir) = payloads {
-        command.env("RUSTALLER_BOOT_ARTIFACT_DIR", dir);
+        command.env("RUSHB_ARTIFACT_DIR", dir);
     }
     if let Some(features) = features {
         command.args(["--features", features]);

@@ -224,7 +224,7 @@ impl Wizard {
                     }
                 ),
                 format!("Root filesystem: {}", draft.root_filesystem.as_str()),
-                format!("Target bootloader: rustaller-boot {}; FAT32 at /boot",rustaller::targets::boot::VERSION),
+                format!("Target bootloader: rushb {}; FAT32 at /boot",rustaller::targets::boot::VERSION),
                 format!("Root partition size: {}", if draft.get(Field::RootSize).is_empty() {"fill remaining disk".into()} else {format!("{} MiB",draft.get(Field::RootSize))}),
                 format!("Boot partition: {} MiB", optional_label(draft.get(Field::BootSize), "512")),
                 format!(

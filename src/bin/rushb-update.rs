@@ -4,7 +4,7 @@ use std::{env, path::Path};
 
 fn main() {
     if let Err(error) = run() {
-        eprintln!("rustaller-boot-update: {error}");
+        eprintln!("rushb-update: {error}");
         std::process::exit(1);
     }
 }
@@ -13,9 +13,9 @@ fn run() -> Result<(), String> {
     let argv: Vec<String> = env::args().collect();
     let name = Path::new(&argv[0]).file_name().and_then(|v| v.to_str());
     let action = match (name, &argv[1..]) {
-        (Some("zz-rustaller-boot-check"), _) => "check",
-        (Some("zz-rustaller-boot"), args) if !boot::hook_action(args) => "check",
-        (Some("zz-rustaller-boot"), _) => "refresh",
+        (Some("zz-rushb-check"), _) => "check",
+        (Some("zz-rushb"), args) if !boot::hook_action(args) => "check",
+        (Some("zz-rushb"), _) => "refresh",
         (_, [arg]) => arg.as_str(),
         _ => return Err("expected check, verify, refresh or --version".into()),
     };

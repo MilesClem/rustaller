@@ -3,7 +3,7 @@ use crate::Result;
 use crate::machine::read_sectors;
 use crate::runs::{MAX_SECTORS, contiguous_clusters};
 use core::ptr;
-use rustaller_boot_core::boot_payload_size;
+use rushb_core::boot_payload_size;
 
 pub struct Fat {
     start: u64,
@@ -116,7 +116,7 @@ impl Fat {
         Ok(Some(n))
     }
     pub fn file(&mut self, path: &str) -> Result<File> {
-        if !rustaller_boot_core::valid_boot_path(path) {
+        if !rushb_core::valid_boot_path(path) {
             return Err("invalid boot path");
         }
         let mut f = File {

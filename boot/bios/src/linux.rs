@@ -1,7 +1,7 @@
 use crate::{Result, fat::Fat, machine};
 use alloc::{format, vec};
 use core::ptr;
-use rustaller_boot_core::{
+use rushb_core::{
     BIOS_LOAD_LIMIT, BIOS_PROTECTED_BASE, BOOT_MENU_KEYS, CONFIG_PATH, Config, Entry, InitrdLayout,
     KERNEL_HEADER_BYTES, KernelMode, MAX_CONFIG_BYTES, RECOVERY_CONFIG_PATH, verify_linux_kernel,
 };
@@ -10,7 +10,7 @@ fn select(cfg: &Config) -> &Entry {
     if cfg.boot.serial {
         machine::serial_init(cfg.boot.serial_baudrate)
     }
-    machine::message("RUSTALLER-BOOT-BIOS-1\r\n", cfg.boot.serial);
+    machine::message("RUSHB-BIOS-1\r\n", cfg.boot.serial);
     for (e, k) in cfg.entries.iter().zip(BOOT_MENU_KEYS) {
         machine::message(
             &format!(

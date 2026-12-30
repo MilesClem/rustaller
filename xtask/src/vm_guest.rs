@@ -94,14 +94,14 @@ fn run() -> Result<(), String> {
     if target == "debian" {
         // Native initramfs-tools silently skips hooks that fail this check.
         for path in [
-            "/etc/initramfs-tools/hooks/zz-rustaller-boot-check",
+            "/etc/initramfs-tools/hooks/zz-rushb-check",
             "/usr/share/initramfs-tools/conf-hooks.d/00-rustaller-mount",
         ] {
             run_capture("sh", &["-n", path], &transport)?;
         }
         if fs::read_to_string("/etc/initramfs-tools/initramfs.conf")
             .map_err(|e| e.to_string())?
-            .contains("rustaller-boot-update")
+            .contains("rushb-update")
         {
             return Err(
                 "build-only mount guard leaked into runtime initramfs configuration".into(),
@@ -162,7 +162,7 @@ fn run() -> Result<(), String> {
     }) {
         return Err("FAT32 /boot is not mounted".into());
     }
-    let state = fs::read_to_string("/etc/rustaller/boot-state").map_err(|e| e.to_string())?;
+    let state = fs::read_to_string("/etc/rushb/state").map_err(|e| e.to_string())?;
     let boot_uuid = state.lines().nth(3).ok_or("boot state lacks FAT UUID")?;
     if boot_uuid.is_empty()
         || !run_capture(
@@ -188,7 +188,7 @@ fn run() -> Result<(), String> {
     if target == "arch" {
         verify_arch_generation(&config, package, kernel.trim(), &transport)?;
     }
-    if !Path::new("/usr/local/libexec/rustaller-boot-update").is_file() {
+    if !Path::new("/usr/local/libexec/rushb-update").is_file() {
         return Err("boot-update helper absent".into());
     }
     let route = run_capture("ip", &["-4", "route", "show", "default"], &transport)?;
@@ -415,7 +415,7 @@ fn verify_ipv6(
     Ok(())
 }
 fn config_path() -> &'static str {
-    "/boot/rustaller/boot.toml"
+    "/boot/rushb/boot.toml"
 }
 fn verify_boot(text: &str, filesystem: &str) -> Result<(), String> {
     if !text.contains("[entries.current]")
@@ -427,7 +427,7 @@ fn verify_boot(text: &str, filesystem: &str) -> Result<(), String> {
     {
         return Err("EFI fallback loader absent".into());
     }
-    if !std::process::Command::new("/usr/local/libexec/rustaller-boot-update")
+    if !std::process::Command::new("/usr/local/libexec/rushb-update")
         .arg("verify")
         .status()
         .map_err(|e| e.to_string())?
@@ -619,19 +619,11 @@ fn native_kernel_update(
             )?;
             // Standalone dracut is explicitly followed by Rustaller refresh;
             // Gentoo package installkernel hooks cover kernel transactions.
-            run_capture(
-                "/usr/local/libexec/rustaller-boot-update",
-                &["refresh"],
-                transport,
-            )?;
+            run_capture("/usr/local/libexec/rushb-update", &["refresh"], transport)?;
         }
         _ => unreachable!(),
     }
-    run_capture(
-        "/usr/local/libexec/rustaller-boot-update",
-        &["check"],
-        transport,
-    )?;
+    run_capture("/usr/local/libexec/rushb-update", &["check"], transport)?;
     let after = fs::read_to_string(config_path()).map_err(|e| e.to_string())?;
     if !after.contains("rustaller_vm=preserved") || !after.contains("# acceptance") {
         return Err("kernel update lost user settings".into());
@@ -640,11 +632,7 @@ fn native_kernel_update(
     if after == edited {
         // A reproducible generator can produce the identical bytes. An
         // explicit refresh must also be a no-op, or a native hook was missed.
-        run_capture(
-            "/usr/local/libexec/rustaller-boot-update",
-            &["refresh"],
-            transport,
-        )?;
+        run_capture("/usr/local/libexec/rushb-update", &["refresh"], transport)?;
         if fs::read_to_string(config_path()).map_err(|e| e.to_string())? != after {
             return Err("native transaction missed a changed kernel or initrd".into());
         }

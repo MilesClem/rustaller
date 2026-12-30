@@ -21,7 +21,7 @@ fn main() {
 #[cfg(target_arch = "x86")]
 #[unsafe(no_mangle)]
 extern "C" fn bios_main(count: u32) -> ! {
-    machine::message("rustaller-boot\r\n", false);
+    machine::message("rushb\r\n", false);
     if let Err(e) = linux::boot(count) {
         machine::serial_init(115200);
         machine::message(e, true);

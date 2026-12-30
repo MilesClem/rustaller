@@ -1,7 +1,7 @@
 use super::PREVIEW;
 use super::state::{Page, Setting, View, Wizard};
 
-const HELP_TEXT: &str = "Rustaller is a TUI-only Linux x86_64 reinstallation tool.\n\nInstall flow: choose a system, configure the target, review, run read-only preflight, confirm the disk identity, then kexec into Alpine Live. Installation erases the selected disk.\n\nControls: Up/Down or j/k move; Enter/Right opens; Esc/Left goes back; F2 opens review from installation pages; Ctrl-C quits. Text editors support Left/Right, Home/End, Ctrl-U and paste.\n\nSystem tools: inspect this host without changing it, or cancel installer-owned preparation before handoff. Inspection does not authorize erasure.\n\nWi-Fi is unsupported. Automatic source inheritance requires verified dhcpcd; other hosts need an explicit Ethernet policy. Secure Boot is unsupported.\n\nAll target systems use dhcpcd and rustaller-boot. Installation plans are constructed and validated directly by the TUI workflow.";
+const HELP_TEXT: &str = "Rustaller is a TUI-only Linux x86_64 reinstallation tool.\n\nInstall flow: choose a system, configure the target, review, run read-only preflight, confirm the disk identity, then kexec into Alpine Live. Installation erases the selected disk.\n\nControls: Up/Down or j/k move; Enter/Right opens; Esc/Left goes back; F2 opens review from installation pages; Ctrl-C quits. Text editors support Left/Right, Home/End, Ctrl-U and paste.\n\nSystem tools: inspect this host without changing it, or cancel installer-owned preparation before handoff. Inspection does not authorize erasure.\n\nWi-Fi is unsupported. Automatic source inheritance requires verified dhcpcd; other hosts need an explicit Ethernet policy. Secure Boot is unsupported.\n\nAll target systems use dhcpcd and rushb. Installation plans are constructed and validated directly by the TUI workflow.";
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -308,7 +308,7 @@ impl Wizard {
             centered_title,
         );
         frame.render_widget(
-            Paragraph::new("RUSTALLER | Linux VPS reinstallation | rustaller-boot")
+            Paragraph::new("RUSTALLER | Linux VPS reinstallation | rushb")
                 .alignment(Alignment::Center)
                 .wrap(Wrap { trim: false }),
             subtitle,

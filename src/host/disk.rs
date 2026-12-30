@@ -305,48 +305,88 @@ fn read_sysfs_number<T: std::str::FromStr>(path: &Path) -> io::Result<T> {
         .map_err(|_| io::Error::other("invalid kernel block geometry attribute"))
 }
 
-/// Record a PCI-backed storage endpoint with the controller's local address.
-/// Linux-assigned virtio, NVMe-controller and SCSI host indices are omitted.
+/// Record a PCI-backed, Hyper-V VMBus, or Xen VBD storage endpoint with its
+/// controller-local address. Linux-assigned virtio, NVMe-controller and SCSI
+/// host indices are omitted.
 pub(crate) fn stable_topology(sysfs: &Path, namespace: &str) -> String {
     let parts: Vec<_> = sysfs.iter().filter_map(OsStr::to_str).collect();
-    let Some(root) = parts.iter().position(|part| pci_root(part)) else {
-        return String::new();
-    };
-    let Some(last) = parts[root + 1..]
-        .iter()
-        .position(|part| !pci_function(part))
-    else {
-        return String::new();
-    };
-    let end = root + last + 1;
-    if end == root + 1 {
-        return String::new();
+    if let Some(root) = parts.iter().position(|part| pci_root(part)) {
+        let Some(last) = parts[root + 1..]
+            .iter()
+            .position(|part| !pci_function(part))
+        else {
+            return String::new();
+        };
+        let end = root + last + 1;
+        if end == root + 1 {
+            return String::new();
+        }
+        let local = match &parts[end..] {
+            [virtio, "block", _] if indexed(virtio, "virtio") => "virtio-blk".into(),
+            ["nvme", controller, _]
+                if indexed(controller, "nvme")
+                    && namespace.parse::<u32>().is_ok_and(|id| id != 0) =>
+            {
+                format!("nvme:{namespace}")
+            }
+            [_, .., address, "block", _] => {
+                let fields: Vec<_> = address.split(':').collect();
+                if fields.len() != 4 || fields.iter().any(|part| part.parse::<u32>().is_err()) {
+                    return String::new();
+                }
+                // SATA port numbers and optional virtio-SCSI products are
+                // subordinate to the PCI function. Use channel/target/LUN only
+                // when the controller has a single unambiguous host in sysfs.
+                let parent = Path::new("/sys/devices").join(parts[root..end].join("/"));
+                let hosts = count_scsi_hosts(&parent);
+                if hosts != Some(1) {
+                    return String::new();
+                }
+                format!("scsi:{}", fields[1..].join(":"))
+            }
+            _ => return String::new(),
+        };
+        return format!("{}/{local}", parts[root..end].join("/"));
     }
-    let local = match &parts[end..] {
-        [virtio, "block", _] if indexed(virtio, "virtio") => "virtio-blk".into(),
-        ["nvme", controller, _]
-            if indexed(controller, "nvme") && namespace.parse::<u32>().is_ok_and(|id| id != 0) =>
-        {
-            format!("nvme:{namespace}")
+    // Hyper-V / Azure Gen1 & Gen2 VMBus SCSI controllers expose a stable
+    // channel GUID under VMBUS:XX/<guid>/hostN/target.../H:C:T:L/block/sdX.
+    if let Some(vmbus) = parts
+        .iter()
+        .position(|part| part.to_ascii_uppercase().starts_with("VMBUS:"))
+        && let Some(channel) = parts.get(vmbus + 1).copied()
+        && valid_vmbus_guid(channel)
+        && let [.., address, "block", _] = &parts[vmbus + 2..]
+    {
+        let fields: Vec<_> = address.split(':').collect();
+        if fields.len() == 4 && fields.iter().all(|part| part.parse::<u32>().is_ok()) {
+            return format!(
+                "vmbus/{}/scsi:{}",
+                channel.to_ascii_lowercase(),
+                fields[1..].join(":")
+            );
         }
-        [_, .., address, "block", _] => {
-            let fields: Vec<_> = address.split(':').collect();
-            if fields.len() != 4 || fields.iter().any(|part| part.parse::<u32>().is_err()) {
-                return String::new();
+    }
+    // Xen HVM / PVHVM virtual block devices expose a stable xenstore vbd ID:
+    // /sys/devices/vbd-<id>/block/xvdX.
+    if let Some(vbd) = parts.iter().position(|part| {
+        part.strip_prefix("vbd-")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+    }) && matches!(&parts[vbd + 1..], ["block", _])
+    {
+        return format!("xen/{}", parts[vbd]);
+    }
+    String::new()
+}
+
+fn valid_vmbus_guid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
             }
-            // SATA port numbers and optional virtio-SCSI products are
-            // subordinate to the PCI function. Use channel/target/LUN only
-            // when the controller has a single unambiguous host in sysfs.
-            let parent = Path::new("/sys/devices").join(parts[root..end].join("/"));
-            let hosts = count_scsi_hosts(&parent);
-            if hosts != Some(1) {
-                return String::new();
-            }
-            format!("scsi:{}", fields[1..].join(":"))
-        }
-        _ => return String::new(),
-    };
-    format!("{}/{local}", parts[root..end].join("/"))
+        })
 }
 
 fn count_scsi_hosts(pci: &Path) -> Option<usize> {
@@ -606,5 +646,15 @@ mod binding_tests {
             "pci0000:00/0000:00:09.0/nvme:3"
         );
         assert!(stable_topology(&disk, "").is_empty());
+
+        let hyperv = Path::new(
+            "/sys/devices/LNXSYSTM:00/LNXSYBUS:00/ACPI0004:00/VMBUS:00/f8b3781a-1e82-4818-a1c3-63d806ec15bb/host0/target0:0:0/0:0:0:0/block/sda",
+        );
+        assert_eq!(
+            stable_topology(hyperv, ""),
+            "vmbus/f8b3781a-1e82-4818-a1c3-63d806ec15bb/scsi:0:0:0"
+        );
+        let xen = Path::new("/sys/devices/vbd-51712/block/xvda");
+        assert_eq!(stable_topology(xen, ""), "xen/vbd-51712");
     }
 }

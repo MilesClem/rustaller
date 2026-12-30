@@ -1343,7 +1343,7 @@ fn current_and_target_panels_are_responsive_private_and_render_without_probing()
     wizard.preflight_complete(Ok(PreflightReport{
         blocked:false,
         current:"OS: Debian (simulated)\nCPU: virtual CPU\nFirmware: bios\nDisk: /dev/vda\nUnknown: unknown\nSECRET https://example.test/KEY-SOURCE-SENTINEL".into(),
-        target:"Distribution: Debian\nBootloader: rustaller-boot schema 1\nRoot: ext4\nFAT32: 512 MiB at /boot".into(),
+        target:"Distribution: Debian\nBootloader: rushb schema 1\nRoot: ext4\nFAT32: 512 MiB at /boot".into(),
         warning:"ERASE ALL PARTITIONS ON /dev/vda".into(),
     }));
     for (width, height) in [(120, 40), (60, 40), (48, 25)] {
@@ -1351,7 +1351,7 @@ fn current_and_target_panels_are_responsive_private_and_render_without_probing()
         assert!(!text.contains("KEY-SOURCE-SENTINEL"));
         assert!(text.contains("CURRENT SYSTEM") && text.contains("TARGET SYSTEM"));
         assert!(text.contains("/dev/vda"));
-        assert!(text.contains("rustaller-boot"));
+        assert!(text.contains("rushb"));
         let lines: Vec<_> = text.lines().collect();
         let current = lines
             .iter()

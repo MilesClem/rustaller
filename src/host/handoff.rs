@@ -1576,15 +1576,25 @@ fn running_kernel_config<R: CommandRunner>(runner: &mut R) -> Result<String, Han
         runner,
         &spec("uname", ["-r"], "handoff-running-kernel-version"),
     )?;
-    if release.trim().is_empty()
+    let release = release.trim();
+    if release.is_empty()
         || !release
-            .trim()
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
     {
         return Err(HandoffError::Invalid("unsafe running kernel version"));
     }
-    read_text(&Path::new("/boot").join(format!("config-{}", release.trim())))
+    let candidates = [
+        Path::new("/boot").join(format!("config-{release}")),
+        Path::new("/lib/modules").join(release).join("config"),
+        Path::new("/usr/lib/modules").join(release).join("config"),
+    ];
+    for path in &candidates {
+        if path.is_file() {
+            return read_text(path);
+        }
+    }
+    read_text(&candidates[0])
 }
 fn fetch_text<R: CommandRunner>(runner: &mut R, url: &str) -> Result<String, HandoffError> {
     validate_https(url)?;

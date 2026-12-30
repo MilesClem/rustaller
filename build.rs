@@ -81,14 +81,14 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
 /// installer worker gets their bytes. Host builds and the helper itself never
 /// embed a copy of themselves or silently acquire firmware from the network.
 fn embed_boot_artifacts(out: &std::path::Path) {
-    println!("cargo:rerun-if-env-changed=RUSTALLER_BOOT_ARTIFACT_DIR");
-    let dir = env::var_os("RUSTALLER_BOOT_ARTIFACT_DIR").map(PathBuf::from);
+    println!("cargo:rerun-if-env-changed=RUSHB_ARTIFACT_DIR");
+    let dir = env::var_os("RUSHB_ARTIFACT_DIR").map(PathBuf::from);
     let mut source = String::new();
     for (symbol, name) in [
         ("UEFI", "BOOTX64.EFI"),
-        ("UPDATE", "rustaller-boot-update"),
-        ("BIOS_MBR", "bios-mbr.bin"),
-        ("BIOS_STAGE", "bios-stage2.bin"),
+        ("UPDATE", "rushb-update"),
+        ("BIOS_MBR", "mbr.bin"),
+        ("BIOS_STAGE", "stage2.bin"),
     ] {
         if let Some(dir) = &dir {
             let path = dir.join(name);

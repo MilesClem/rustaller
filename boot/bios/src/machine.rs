@@ -6,7 +6,7 @@ use core::{
     ptr, slice,
     sync::atomic::{AtomicUsize, Ordering},
 };
-use rustaller_boot_core::BIOS_LOAD_LIMIT;
+use rushb_core::BIOS_LOAD_LIMIT;
 global_asm!(include_str!("entry.S"), options(att_syntax));
 unsafe extern "C" {
     pub fn read_sectors(low: u32, high: u32, count: u32) -> u32;

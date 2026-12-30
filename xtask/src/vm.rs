@@ -1386,7 +1386,7 @@ fn install_case(
             "Static dual stack, AAAA and direct external IPv6 TCP/TLS: PASS\nForwarded IPv6 SSH: PASS"
         }
     };
-    write_private(&case.join("accepted.txt"),format!("target={target}\nkernel_package={kernel}\ninit={init}\naccount={account}\nssh_port={target_guest_port}\nkernel_update_requested={kernel_update}\nfirmware={}\nraw_qmp_resets_after_dispatch={resets}\nos_requested_final_reboots=1\nKey-only Live and target SSH, plan key validation, native package manager, kernel, hostname, {filesystem}/UUID fstab, rustaller-boot artifacts, DNS lookup, IPv4 route and swap: PASS\n{ipv6_result}\n",mode.label()).as_bytes())?;
+    write_private(&case.join("accepted.txt"),format!("target={target}\nkernel_package={kernel}\ninit={init}\naccount={account}\nssh_port={target_guest_port}\nkernel_update_requested={kernel_update}\nfirmware={}\nraw_qmp_resets_after_dispatch={resets}\nos_requested_final_reboots=1\nKey-only Live and target SSH, plan key validation, native package manager, kernel, hostname, {filesystem}/UUID fstab, rushb artifacts, DNS lookup, IPv4 route and swap: PASS\n{ipv6_result}\n",mode.label()).as_bytes())?;
     guest.stop();
     Ok(())
 }

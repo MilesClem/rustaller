@@ -15,11 +15,11 @@ use std::{
 };
 pub(super) type Result<T> = std::result::Result<T, String>;
 pub const VERSION: &str = "1";
-const BIOS_STATE: &str = "RUSTALLER-BOOT-1-BIOS";
-const NATIVE_EFI_STATE: &str = "RUSTALLER-BOOT-1-EFI";
-const BACKUP_CONFIG: &str = "rustaller/boot.toml.previous";
-const NATIVE_CONFIG: &str = "rustaller/boot.toml";
-const WORKER: &str = "usr/local/libexec/rustaller-boot-update";
+const BIOS_STATE: &str = "RUSHB-1-BIOS";
+const NATIVE_EFI_STATE: &str = "RUSHB-1-EFI";
+const BACKUP_CONFIG: &str = "rushb/boot.toml.previous";
+const NATIVE_CONFIG: &str = "rushb/boot.toml";
+const WORKER: &str = "usr/local/libexec/rushb-update";
 fn cmd(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> CommandSpec {
     CommandSpec::new(program, args)
         .phase("target-boot")
@@ -45,8 +45,8 @@ pub fn prepare(mode: BootMode, work: &Path) -> Result<()> {
         }
         BootMode::Bios => {
             super::bios::validate_stages(assets::BIOS_MBR, assets::BIOS_STAGE)?;
-            stage(&work.join("bios-mbr.bin"), assets::BIOS_MBR, 0o600)?;
-            stage(&work.join("bios-stage2.bin"), assets::BIOS_STAGE, 0o600)
+            stage(&work.join("mbr.bin"), assets::BIOS_MBR, 0o600)?;
+            stage(&work.join("stage2.bin"), assets::BIOS_STAGE, 0o600)
         }
     }
 }
@@ -88,7 +88,7 @@ pub fn install(
         layout.root_filesystem().as_str()
     );
     write_config::<crate::shared::configure::ConfigurationError>(
-        &root.join("etc/rustaller/boot-state"),
+        &root.join("etc/rushb/state"),
         state.as_bytes(),
         0o600,
     )
@@ -106,19 +106,19 @@ pub fn install_hooks(root: &Path, target: Target, worker: &[u8]) -> Result<()> {
     }
     let links: &[&str] = match target {
         Target::Debian => &[
-            "etc/kernel/preinst.d/zz-rustaller-boot-check",
-            "etc/kernel/prerm.d/zz-rustaller-boot-check",
-            "etc/initramfs-tools/hooks/zz-rustaller-boot-check",
-            "etc/kernel/postinst.d/zz-rustaller-boot",
-            "etc/kernel/postrm.d/zz-rustaller-boot",
-            "etc/initramfs/post-update.d/zz-rustaller-boot",
+            "etc/kernel/preinst.d/zz-rushb-check",
+            "etc/kernel/prerm.d/zz-rushb-check",
+            "etc/initramfs-tools/hooks/zz-rushb-check",
+            "etc/kernel/postinst.d/zz-rushb",
+            "etc/kernel/postrm.d/zz-rushb",
+            "etc/initramfs/post-update.d/zz-rushb",
         ],
-        Target::Alpine => &["etc/apk/commit_hooks.d/zz-rustaller-boot"],
+        Target::Alpine => &["etc/apk/commit_hooks.d/zz-rushb"],
         Target::Gentoo => &[
-            "etc/kernel/preinst.d/zz-rustaller-boot-check",
-            "etc/kernel/postinst.d/zz-rustaller-boot",
+            "etc/kernel/preinst.d/zz-rushb-check",
+            "etc/kernel/postinst.d/zz-rushb",
         ],
-        Target::Arch => &["etc/initcpio/post/zz-rustaller-boot"],
+        Target::Arch => &["etc/initcpio/post/zz-rushb"],
         Target::Reset => return Err("installation target required".into()),
     };
     write_config::<crate::shared::configure::ConfigurationError>(&root.join(WORKER), worker, 0o755)
@@ -127,12 +127,12 @@ pub fn install_hooks(root: &Path, target: Target, worker: &[u8]) -> Result<()> {
         let path = root.join(name);
         validate_planned_file(&path).map_err(|e| e.to_string())?;
         crate::shared::configure::ensure_parent(&path).map_err(|e| e.to_string())?;
-        if *name == "etc/initramfs-tools/hooks/zz-rustaller-boot-check" {
+        if *name == "etc/initramfs-tools/hooks/zz-rushb-check" {
             // initramfs-tools runs `sh -n` before accepting hooks. An ELF
             // symlink is rejected as shell syntax and silently skipped.
             write_config::<crate::shared::configure::ConfigurationError>(
                 &path,
-                b"#!/bin/sh\ncase \"${1:-}\" in prereqs) exit 0 ;; esac\nexec /usr/local/libexec/rustaller-boot-update check\n",
+                b"#!/bin/sh\ncase \"${1:-}\" in prereqs) exit 0 ;; esac\nexec /usr/local/libexec/rushb-update check\n",
                 0o755,
             ).map_err(|e| e.to_string())?;
         } else {
@@ -141,15 +141,15 @@ pub fn install_hooks(root: &Path, target: Target, worker: &[u8]) -> Result<()> {
     }
     install_generator_guards(root, target)?;
     if target == Target::Arch {
-        write_config::<crate::shared::configure::ConfigurationError>(&root.join("etc/pacman.d/hooks/00-rustaller-boot-mount.hook"), b"[Trigger]\nOperation=Install\nOperation=Upgrade\nOperation=Remove\nType=Path\nTarget=boot/*\nTarget=usr/lib/modules/*\n[Action]\nDescription=Verify Rustaller FAT32 boot mount\nWhen=PreTransaction\nExec=/usr/local/libexec/rustaller-boot-update check\nAbortOnFail\n", 0o644).map_err(|e|e.to_string())?;
-        write_config::<crate::shared::configure::ConfigurationError>(&root.join("etc/pacman.d/hooks/zz-rustaller-boot.hook"),b"[Trigger]\nOperation=Install\nOperation=Upgrade\nOperation=Remove\nType=Path\nTarget=boot/*\nTarget=usr/lib/modules/*/pkgbase\nTarget=usr/lib/initcpio/*\n[Action]\nDescription=Refresh Linux boot generations\nWhen=PostTransaction\nExec=/usr/local/libexec/rustaller-boot-update refresh\n",0o644).map_err(|e|e.to_string())?;
+        write_config::<crate::shared::configure::ConfigurationError>(&root.join("etc/pacman.d/hooks/00-rushb-mount.hook"), b"[Trigger]\nOperation=Install\nOperation=Upgrade\nOperation=Remove\nType=Path\nTarget=boot/*\nTarget=usr/lib/modules/*\n[Action]\nDescription=Verify Rustaller FAT32 boot mount\nWhen=PreTransaction\nExec=/usr/local/libexec/rushb-update check\nAbortOnFail\n", 0o644).map_err(|e|e.to_string())?;
+        write_config::<crate::shared::configure::ConfigurationError>(&root.join("etc/pacman.d/hooks/zz-rushb.hook"),b"[Trigger]\nOperation=Install\nOperation=Upgrade\nOperation=Remove\nType=Path\nTarget=boot/*\nTarget=usr/lib/modules/*/pkgbase\nTarget=usr/lib/initcpio/*\n[Action]\nDescription=Refresh Linux boot generations\nWhen=PostTransaction\nExec=/usr/local/libexec/rushb-update refresh\n",0o644).map_err(|e|e.to_string())?;
     }
     Ok(())
 }
 /// Native generators source these configuration files before touching output.
 /// Keep the distribution configuration and add only a bounded managed block.
 fn install_generator_guards(root: &Path, target: Target) -> Result<()> {
-    const CHECK: &str = "/usr/local/libexec/rustaller-boot-update check || exit 1\n";
+    const CHECK: &str = "/usr/local/libexec/rushb-update check || exit 1\n";
     let (relative, mut guard) = match target {
         Target::Arch => (
             "etc/mkinitcpio.conf",
@@ -171,7 +171,7 @@ fn install_generator_guards(root: &Path, target: Target) -> Result<()> {
         Target::Alpine => (
             "etc/mkinitfs/mkinitfs.conf",
             format!(
-                "{CHECK}if [ -z \"${{list_features:-}}${{list_sources:-}}${{DEBUG_KMOD:-}}\" ]; then\n trap 'rustaller_status=$?; if [ \"$rustaller_status\" -eq 0 ]; then /usr/local/libexec/rustaller-boot-update refresh || exit 1; fi; exit \"$rustaller_status\"' EXIT\nfi\n"
+                "{CHECK}if [ -z \"${{list_features:-}}${{list_sources:-}}${{DEBUG_KMOD:-}}\" ]; then\n trap 'rustaller_status=$?; if [ \"$rustaller_status\" -eq 0 ]; then /usr/local/libexec/rushb-update refresh || exit 1; fi; exit \"$rustaller_status\"' EXIT\nfi\n"
             ),
         ),
         _ => return Ok(()),
@@ -194,8 +194,8 @@ fn install_generator_guards(root: &Path, target: Target) -> Result<()> {
     let text = crate::shared::configure::replace_managed_block(
         &original,
         &guard,
-        "# BEGIN rustaller boot guard",
-        "# END rustaller boot guard",
+        "# BEGIN rushb guard",
+        "# END rushb guard",
         false,
     )
     .map_err(|e| e.to_string())?;
@@ -208,7 +208,7 @@ fn install_generator_guards(root: &Path, target: Target) -> Result<()> {
         write_config::<crate::shared::configure::ConfigurationError>(
             &root.join("usr/local/sbin/dracut"),
             br#"#!/bin/sh
-/usr/local/libexec/rustaller-boot-update check || exit 1
+/usr/local/libexec/rushb-update check || exit 1
 rustaller_refresh=yes
 for rustaller_arg in "$@"; do
  case "$rustaller_arg" in
@@ -220,7 +220,7 @@ done
 rustaller_status=$?
 [ "$rustaller_status" -eq 0 ] || exit "$rustaller_status"
 if [ "$rustaller_refresh" = yes ]; then
- exec /usr/local/libexec/rustaller-boot-update refresh
+ exec /usr/local/libexec/rushb-update refresh
 fi
 exit 0
 "#,
@@ -412,7 +412,7 @@ fn selected_family(root: &Path, active: Option<&str>) -> Result<Option<SelectedF
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let current = active
-                .and_then(|text| rustaller_boot_core::Config::parse(text).ok())
+                .and_then(|text| rushb_core::Config::parse(text).ok())
                 .and_then(|cfg| cfg.entry("current").and_then(|e| e.version.clone()));
             Ok(current.and_then(|version| {
                 BOOT_KERNEL_FAMILIES
@@ -449,7 +449,7 @@ struct BootState {
 }
 
 fn read_state(root: &Path) -> Result<BootState> {
-    let bytes = regular(root, &root.join("etc/rustaller/boot-state"))?;
+    let bytes = regular(root, &root.join("etc/rushb/state"))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid boot state")?;
     let lines: Vec<_> = text.lines().collect();
     if lines.len() != 4
@@ -615,7 +615,7 @@ fn refresh_inner(runner: &mut impl CommandRunner, root: &Path, installing: bool)
         ));
     }
     let generation = format!(
-        "rustaller-{}-{}",
+        "rushb-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -703,17 +703,15 @@ fn config_text(boot: &Path, name: &str) -> Result<Option<String>> {
     match fs::metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
-        Ok(m) if m.len() <= rustaller_boot_core::MAX_CONFIG_BYTES as u64 => {
-            fs::read_to_string(path)
-                .map(Some)
-                .map_err(|e| e.to_string())
-        }
+        Ok(m) if m.len() <= rushb_core::MAX_CONFIG_BYTES as u64 => fs::read_to_string(path)
+            .map(Some)
+            .map_err(|e| e.to_string()),
         Ok(_) => Err("boot configuration exceeds 32 KiB".into()),
     }
 }
 
-fn validate_toml(boot: &Path, text: &str, mode: BootMode) -> Result<rustaller_boot_core::Config> {
-    let cfg = rustaller_boot_core::Config::parse(text).map_err(|e| e.to_string())?;
+fn validate_toml(boot: &Path, text: &str, mode: BootMode) -> Result<rushb_core::Config> {
+    let cfg = rushb_core::Config::parse(text).map_err(|e| e.to_string())?;
     for entry in &cfg.entries {
         let cmdline_len = cfg
             .cmdline_for_entry(entry)
@@ -864,7 +862,7 @@ pub(super) fn module_tree(root: &Path, release: &str) -> Result<Option<PathBuf>>
 fn recovery_modules(
     root: &Path,
     boot: &Path,
-    entry: &rustaller_boot_core::Entry,
+    entry: &rushb_core::Entry,
     policy: Option<&BootDriverPolicy>,
 ) -> Result<bool> {
     // Legacy and custom images can be loader-compatible without exposing a
@@ -888,7 +886,7 @@ fn managed_artifact(path: &str) -> bool {
         .is_some_and(|(directory, _)| managed_generation(directory))
 }
 
-fn managed_artifacts(cfg: &rustaller_boot_core::Config) -> std::collections::BTreeSet<&str> {
+fn managed_artifacts(cfg: &rushb_core::Config) -> std::collections::BTreeSet<&str> {
     cfg.entries
         .iter()
         .flat_map(|entry| {
@@ -922,7 +920,7 @@ fn artifact_digest(boot: &Path, path: &str) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
-fn verify_integrity(boot: &Path, text: &str, cfg: &rustaller_boot_core::Config) -> Result<()> {
+fn verify_integrity(boot: &Path, text: &str, cfg: &rushb_core::Config) -> Result<()> {
     let mut records = std::collections::BTreeMap::new();
     for record in text
         .lines()
@@ -933,7 +931,7 @@ fn verify_integrity(boot: &Path, text: &str, cfg: &rustaller_boot_core::Config) 
             .ok_or("invalid boot artifact integrity record")?;
         if hash.len() != 64
             || !hash.bytes().all(|b| b.is_ascii_hexdigit())
-            || !rustaller_boot_core::valid_boot_path(path)
+            || !rushb_core::valid_boot_path(path)
             || !managed_artifact(path)
             || records.insert(path, hash).is_some()
         {
@@ -958,7 +956,7 @@ fn verify_integrity(boot: &Path, text: &str, cfg: &rustaller_boot_core::Config) 
 fn record_integrity(
     boot: &Path,
     text: &str,
-    cfg: &rustaller_boot_core::Config,
+    cfg: &rushb_core::Config,
     digests: &mut std::collections::BTreeMap<String, String>,
 ) -> Result<String> {
     use std::fmt::Write;
@@ -976,7 +974,7 @@ fn record_integrity(
 }
 
 fn root_identity(text: &str, state: &BootState) -> Result<bool> {
-    let cfg = rustaller_boot_core::Config::parse(text).map_err(|e| e.to_string())?;
+    let cfg = rushb_core::Config::parse(text).map_err(|e| e.to_string())?;
     Ok(
         cfg.linux.root == format!("UUID={}", state.uuid)
             && cfg.linux.rootfstype == state.filesystem,
@@ -994,7 +992,7 @@ fn reusable_sources(
     let Some(text) = active else {
         return Ok(result);
     };
-    let cfg = rustaller_boot_core::Config::parse(text).map_err(|e| e.to_string())?;
+    let cfg = rushb_core::Config::parse(text).map_err(|e| e.to_string())?;
     let mut paths = std::collections::BTreeSet::new();
     for entry in cfg.entries {
         for path in std::iter::once(entry.kernel).chain(entry.initrds) {
@@ -1034,7 +1032,7 @@ fn equal_source(source: &Source, saved: &Path) -> Result<bool> {
     }
 }
 fn unchanged(boot: &Path, text: &str, pairs: &[KernelPair], microcode: &[Source]) -> Result<bool> {
-    let cfg = rustaller_boot_core::Config::parse(text).map_err(|e| e.to_string())?;
+    let cfg = rushb_core::Config::parse(text).map_err(|e| e.to_string())?;
     if pairs.len()
         != cfg
             .entries
@@ -1077,7 +1075,7 @@ fn unchanged(boot: &Path, text: &str, pairs: &[KernelPair], microcode: &[Source]
     Ok(true)
 }
 
-type BootDocument = (String, rustaller_boot_core::Config);
+type BootDocument = (String, rushb_core::Config);
 
 fn publish_toml(
     root: &Path,
@@ -1088,7 +1086,7 @@ fn publish_toml(
     modules: &[String],
     family: Option<&str>,
 ) -> Result<()> {
-    use rustaller_boot_core::{Entry, create, replace_entries_for_root_and_default};
+    use rushb_core::{Entry, create, replace_entries_for_root_and_default};
     let boot = root.join("boot");
     let policy = BootDriverPolicy::read(root)?;
     let old = active.map(|(_, cfg)| cfg);
@@ -1267,7 +1265,7 @@ fn publish_toml(
     let backup = record_integrity(&boot, &backup, &backup_cfg, &mut digests)?;
     let text = record_integrity(&boot, &text, &cfg, &mut digests)?;
     for document in [&text, &backup] {
-        rustaller_boot_core::Config::parse(document).map_err(|e| e.to_string())?;
+        rushb_core::Config::parse(document).map_err(|e| e.to_string())?;
     }
     sync_directory(&boot)?;
     fat_replace(&boot.join(BACKUP_CONFIG), backup.as_bytes())?;
@@ -1287,7 +1285,7 @@ fn verify_payloads(
     cmdline_len: usize,
     initrd_sizes: impl IntoIterator<Item = u64>,
 ) -> Result<()> {
-    use rustaller_boot_core::{InitrdLayout, KERNEL_HEADER_BYTES, KernelMode, verify_linux_kernel};
+    use rushb_core::{InitrdLayout, KERNEL_HEADER_BYTES, KernelMode, verify_linux_kernel};
     use std::io::Read;
     let mut image = fs::File::open(path).map_err(|e| e.to_string())?;
     let size = image.metadata().map_err(|e| e.to_string())?.len();
@@ -1362,7 +1360,7 @@ impl Drop for RefreshLock {
 }
 fn refresh_lock(root: &Path) -> Result<RefreshLock> {
     use std::os::unix::fs::OpenOptionsExt;
-    let path = root.join("etc/rustaller/boot-refresh.lock");
+    let path = root.join("etc/rushb/refresh.lock");
     validate_planned_file(&path).map_err(|e| e.to_string())?;
     let file = fs::OpenOptions::new()
         .read(true)
@@ -1385,7 +1383,7 @@ fn checked_source(root: &Path, path: &Path) -> Result<(PathBuf, u64)> {
     }
     validate_planned_file(&path).map_err(|e| e.to_string())?;
     let n = fs::metadata(&path).map_err(|e| e.to_string())?.len();
-    rustaller_boot_core::boot_payload_size(n).map_err(|e| format!("{}: {e}", path.display()))?;
+    rushb_core::boot_payload_size(n).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((path, n))
 }
 fn copy_generation(source: &Path, destination: &Path, size: u64) -> Result<()> {
@@ -1466,7 +1464,7 @@ fn cleanup_temporaries(boot: &Path) -> Result<()> {
 }
 fn managed_generation(name: &str) -> bool {
     name.to_ascii_lowercase()
-        .strip_prefix("rustaller-")
+        .strip_prefix("rushb-")
         .and_then(|s| s.split_once('-'))
         .is_some_and(|(pid, time)| {
             !pid.is_empty()
@@ -1575,25 +1573,25 @@ mod tests {
     fn generation_fixture() -> Scratch {
         let d = Scratch::new("boot-refine");
         kernel(&d, "boot/vmlinuz-linux", "kernel");
-        kernel(&d, "boot/rustaller-1-1/kernel-0", "kernel");
+        kernel(&d, "boot/rushb-1-1/kernel-0", "kernel");
         kernel(&d, "boot/EFI/BOOT/BOOTX64.EFI", "loader");
         d.write("boot/initramfs-linux.img", "initramfs");
-        d.write("boot/rustaller-1-1/initrd-0", "initramfs");
+        d.write("boot/rushb-1-1/initrd-0", "initramfs");
         fixture_modules(&d, "6.1-fixture");
         d.write(
-            "etc/rustaller/boot-state",
-            "RUSTALLER-BOOT-1-EFI\n1234-abcd\nbtrfs\nabcd-5678\n",
+            "etc/rushb/state",
+            "RUSHB-1-EFI\n1234-abcd\nbtrfs\nabcd-5678\n",
         );
-        let entry = rustaller_boot_core::Entry {
+        let entry = rushb_core::Entry {
             name: "current".into(),
             version: Some("linux".into()),
-            kernel: "/rustaller-1-1/kernel-0".into(),
-            initrds: vec!["/rustaller-1-1/initrd-0".into()],
+            kernel: "/rushb-1-1/kernel-0".into(),
+            initrds: vec!["/rushb-1-1/initrd-0".into()],
             extra_cmdline: None,
         };
         d.write(
-            "boot/rustaller/boot.toml",
-            &rustaller_boot_core::create("UUID=1234-abcd", "btrfs", &[entry]).unwrap(),
+            "boot/rushb/boot.toml",
+            &rushb_core::create("UUID=1234-abcd", "btrfs", &[entry]).unwrap(),
         );
         d
     }
@@ -1635,8 +1633,8 @@ mod tests {
             CommandOutput::new(Some(0),format!("Filesystem 1024-blocks Used Available Capacity Mounted\n/dev/vda1 524288 100 {free} 1% /boot\n").into_bytes(),vec![]),
         ].into_iter().chain(outputs))
     }
-    fn config(d: &Scratch) -> rustaller_boot_core::Config {
-        rustaller_boot_core::Config::parse(&d.read("boot/rustaller/boot.toml")).unwrap()
+    fn config(d: &Scratch) -> rushb_core::Config {
+        rushb_core::Config::parse(&d.read("boot/rushb/boot.toml")).unwrap()
     }
     #[test]
     fn package_removal_keeps_older_supported_fallback_instead_of_just_replaced_kernel() {
@@ -1651,9 +1649,7 @@ mod tests {
         fixture_kernel_release(&d, "6.3-fixture");
         refresh(&mut mount_runner(&d, 500000), &d.0).unwrap();
         assert_eq!(config(&d).entry("previous"), Some(&supported));
-        let backup =
-            rustaller_boot_core::Config::parse(&d.read("boot/rustaller/boot.toml.previous"))
-                .unwrap();
+        let backup = rushb_core::Config::parse(&d.read("boot/rushb/boot.toml.previous")).unwrap();
         assert_eq!(backup.default_entry().kernel, supported.kernel);
         verify(&d.0).unwrap();
 
@@ -1676,10 +1672,7 @@ mod tests {
     #[test]
     fn recorded_driver_policy_checks_the_staged_initramfs_before_publication() {
         let d = generation_fixture();
-        d.write(
-            "etc/rustaller/boot-drivers",
-            "RUSTALLER-BOOT-DRIVERS-1\nArch\ntest\nvfat\n",
-        );
+        d.write("etc/rushb/drivers", "RUSHB-DRIVERS-1\nArch\ntest\nvfat\n");
         d.write(
             "usr/lib/modules/6.1-fixture/modules.builtin",
             "kernel/vfat.ko\n",
@@ -1689,7 +1682,7 @@ mod tests {
             "module payload",
         );
         d.write("boot/initramfs-linux.img", "regenerated initramfs");
-        let active = d.read("boot/rustaller/boot.toml");
+        let active = d.read("boot/rushb/boot.toml");
         let mut runner =
             mount_runner_with(&d, 500000, [CommandOutput::new(Some(0), vec![], vec![])]);
         let error = refresh(&mut runner, &d.0).unwrap_err();
@@ -1701,15 +1694,15 @@ mod tests {
                 .last()
                 .unwrap()
                 .to_string_lossy()
-                .contains("/boot/rustaller-")
+                .contains("/boot/rushb-")
         );
-        assert_eq!(d.read("boot/rustaller/boot.toml"), active);
+        assert_eq!(d.read("boot/rushb/boot.toml"), active);
 
         let modules = b"usr/lib/modules/6.1-fixture/kernel/test.ko\n".to_vec();
         let mut runner =
             mount_runner_with(&d, 500000, [CommandOutput::new(Some(0), modules, vec![])]);
         refresh(&mut runner, &d.0).unwrap();
-        assert_ne!(d.read("boot/rustaller/boot.toml"), active);
+        assert_ne!(d.read("boot/rushb/boot.toml"), active);
     }
     #[test]
     fn selected_family_stays_current_and_unrelated_updates_preserve_previous() {
@@ -1737,15 +1730,15 @@ mod tests {
         refresh(&mut mount_runner(&d, 500000), &d.0).unwrap();
         assert_eq!(config(&d).entry("previous"), Some(&previous));
         fs::remove_file(d.0.join("boot/vmlinuz-linux")).unwrap();
-        let before = d.read("boot/rustaller/boot.toml");
+        let before = d.read("boot/rushb/boot.toml");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rustaller/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/boot.toml"), before);
     }
     #[test]
     fn refresh_pins_root_identity_retains_custom_policy_and_copies_only_changed_payloads() {
         let d = generation_fixture();
         record_kernel_family(&d.0, "linux").unwrap();
-        let old = d.read("boot/rustaller/boot.toml");
+        let old = d.read("boot/rushb/boot.toml");
         let edited = old
             .replace(
                 "root = \"UUID=1234-abcd\"",
@@ -1760,11 +1753,11 @@ mod tests {
                 "[linux]",
                 "[linux]\ncmdline_override='root=/dev/user ro' # explicit full override",
             )
-            + "\n[entries.rescue] # custom entry\nkernel='/rustaller-1-1/kernel-0'\ninitrds=['/rustaller-1-1/initrd-0'] # custom initrd\n";
-        d.write("boot/rustaller/boot.toml", &edited);
+            + "\n[entries.rescue] # custom entry\nkernel='/rushb-1-1/kernel-0'\ninitrds=['/rushb-1-1/initrd-0'] # custom initrd\n";
+        d.write("boot/rushb/boot.toml", &edited);
         assert!(verify(&d.0).is_err());
         refresh(&mut mount_runner(&d, 1025), &d.0).unwrap();
-        let new = d.read("boot/rustaller/boot.toml");
+        let new = d.read("boot/rushb/boot.toml");
         let cfg = config(&d);
         assert_eq!(cfg.linux.root, "UUID=1234-abcd");
         assert_eq!(cfg.linux.rootfstype, "btrfs");
@@ -1779,10 +1772,7 @@ mod tests {
         ] {
             assert!(new.contains(comment), "{comment}");
         }
-        assert_eq!(
-            cfg.entry("current").unwrap().kernel,
-            "/rustaller-1-1/kernel-0"
-        );
+        assert_eq!(cfg.entry("current").unwrap().kernel, "/rushb-1-1/kernel-0");
         assert_eq!(
             fs::read_dir(d.0.join("boot"))
                 .unwrap()
@@ -1791,7 +1781,7 @@ mod tests {
                     .unwrap()
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("rustaller-"))
+                    .starts_with("rushb-"))
                 .count(),
             1
         );
@@ -1823,12 +1813,12 @@ mod tests {
         record_kernel_family(&d.0, "linux-cachyos-server").unwrap();
         kernel(&d, "boot/vmlinuz-linux-cachyos", "cachyos");
         d.write("boot/initramfs-linux-cachyos.img", "cachyos-initrd");
-        let before = d.read("boot/rustaller/boot.toml");
+        let before = d.read("boot/rushb/boot.toml");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rustaller/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/boot.toml"), before);
         kernel(&d, "boot/vmlinuz-linux-cachyos-server", "cachyos-server");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rustaller/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/boot.toml"), before);
         d.write(
             "boot/initramfs-linux-cachyos-server.img",
             "cachyos-server-initrd",

@@ -372,6 +372,7 @@ pub struct HostInspection {
     pub memory: MemoryFacts,
     pub storage: StorageFacts,
     pub firmware: FirmwareFacts,
+    pub efi_compatibility: crate::host::efi_probe::EfiCompatibilityReport,
     pub network: NetworkFacts,
     pub security: SecurityFacts,
 }
@@ -1236,21 +1237,32 @@ fn virtualization(root: &Path, detected: &str) -> VirtualizationFacts {
     let product = line(&read(root, "sys/class/dmi/id/product_name"));
     let dmi = format!("{manufacturer} {product}").to_lowercase();
     let cgroup = read(root, "proc/1/cgroup");
+    let osrelease = read(root, "proc/sys/kernel/osrelease").to_ascii_lowercase();
     let container = root.join(".dockerenv").exists()
         || root.join("run/.containerenv").exists()
         || root.join("run/systemd/container").exists()
+        || root.join("run/host/container-manager").exists()
         || (root.join("proc/vz").exists() && !root.join("proc/bc").exists())
         || cgroup.contains("docker")
         || cgroup.contains("kubepods")
         || cgroup.contains("lxc")
+        || cgroup.contains("containerd")
+        || cgroup.contains("libpod")
+        || osrelease.contains("microsoft-standard-wsl")
+        || osrelease.contains("-wsl")
         || matches!(
             detected,
-            "docker" | "podman" | "lxc" | "lxc-libvirt" | "openvz" | "systemd-nspawn"
+            "docker" | "podman" | "lxc" | "lxc-libvirt" | "openvz" | "systemd-nspawn" | "wsl"
         );
     let environment = if detected == "openvz"
         || (root.join("proc/vz").exists() && !root.join("proc/bc").exists())
     {
         "OpenVZ (unsupported)".into()
+    } else if detected == "wsl"
+        || osrelease.contains("microsoft-standard-wsl")
+        || osrelease.contains("-wsl")
+    {
+        "WSL (unsupported)".into()
     } else if container {
         "Container (unsupported)".into()
     } else if read(root, "sys/hypervisor/type").trim() == "xen" || root.join("proc/xen").exists() {
@@ -1258,18 +1270,26 @@ fn virtualization(root: &Path, detected: &str) -> VirtualizationFacts {
             "Xen {}; guest type from sysfs",
             line(&read(root, "sys/hypervisor/guest_type"))
         )
+    } else if dmi.contains("firecracker") {
+        "Firecracker microVM (direct-kernel, unsupported)".into()
     } else {
         match detected {
             "kvm" => "KVM/QEMU".into(),
             "qemu" => "QEMU".into(),
+            "amazon" => "Amazon EC2 / Nitro".into(),
+            "google" => "Google Compute Engine".into(),
             "vmware" => "VMware".into(),
             "microsoft" => "Microsoft Hyper-V".into(),
-            "oracle" => "VirtualBox".into(),
+            "oracle" => "VirtualBox / Oracle VM".into(),
+            "bhyve" => "bhyve".into(),
+            "parallels" => "Parallels".into(),
             "xen" => "Xen (guest type unavailable)".into(),
-            "docker" | "podman" | "lxc" | "lxc-libvirt" | "openvz" | "systemd-nspawn" => {
+            "docker" | "podman" | "lxc" | "lxc-libvirt" | "openvz" | "systemd-nspawn" | "wsl" => {
                 format!("{detected} (unsupported)")
             }
             "none" => "Physical / no virtualization detected".into(),
+            _ if dmi.contains("amazon ec2") => "Amazon EC2 (DMI indicator)".into(),
+            _ if dmi.contains("google") => "Google Compute Engine (DMI indicator)".into(),
             _ if dmi.contains("kvm") || dmi.contains("qemu") => "KVM/QEMU (DMI indicator)".into(),
             _ if dmi.contains("vmware") => "VMware (DMI indicator)".into(),
             _ if dmi.contains("virtualbox") || dmi.contains("innotek") => {
@@ -1278,6 +1298,7 @@ fn virtualization(root: &Path, detected: &str) -> VirtualizationFacts {
             _ if dmi.contains("microsoft") && dmi.contains("virtual machine") => {
                 "Microsoft Hyper-V (DMI indicator)".into()
             }
+            _ if dmi.contains("bhyve") => "bhyve (DMI indicator)".into(),
             _ => "Unknown (physical host cannot be verified)".into(),
         }
     };
@@ -1342,6 +1363,53 @@ pub fn collect(runner: &mut impl CommandRunner, root: &Path) -> HostInspection {
     let (load_average, tasks_running, tasks_total) = load_average(&read(root, "proc/loadavg"));
     let virtualization = virtualization(root, &detected);
     let firmware = firmware(root, virtualization.container);
+    let storage = storage(runner, root);
+    let root_disk = storage
+        .mounted_partition("/")
+        .and_then(|part| {
+            storage
+                .devices
+                .iter()
+                .find(|d| d.kind == "disk" && d.name == part.parent)
+        })
+        .or_else(|| storage.devices.iter().find(|d| d.kind == "disk"));
+    let (pttype, sector_size, transport) = root_disk.map_or(
+        (
+            "",
+            512u32,
+            crate::host::boot_facts::StorageTransport::Unknown,
+        ),
+        |disk| {
+            let synth = crate::deployment::DiskIdentity {
+                device: format!("/dev/{}", disk.name),
+                size_bytes: disk.bytes.unwrap_or(0),
+                serial: String::new(),
+                wwn: String::new(),
+                partition_table_id: String::new(),
+                namespace_id: String::new(),
+                topology: disk.transport.clone(),
+                logical_sector_size: disk
+                    .logical_sector
+                    .and_then(|v| u32::try_from(v).ok())
+                    .unwrap_or(512),
+                kernel_stamp: (0, 0),
+                partitions: Vec::new(),
+            };
+            let transport = crate::host::boot_facts::detect_transport(&synth, root);
+            (
+                disk.partition_table.as_str(),
+                synth.logical_sector_size,
+                transport,
+            )
+        },
+    );
+    let efi_compatibility = crate::host::efi_probe::EfiCompatibilityReport::probe_with_context(
+        root,
+        virtualization.container,
+        pttype,
+        sector_size,
+        transport,
+    );
     HostInspection {
         system: SystemFacts {
             distribution: property(&os, "PRETTY_NAME")
@@ -1362,8 +1430,9 @@ pub fn collect(runner: &mut impl CommandRunner, root: &Path) -> HostInspection {
         cpu: cpu::inspect(root),
         virtualization,
         memory: memory(root),
-        storage: storage(runner, root),
+        storage,
         firmware,
+        efi_compatibility,
         network: network(runner, root),
         security: security(root),
     }
@@ -1549,8 +1618,22 @@ impl HostInspection {
             .collect::<Vec<_>>()
             .join("\n");
         let f = &self.firmware;
-        result.push_str(&format!("Disk utilization (bytes):\n{}\nRAID status:\n{}\n\n[Firmware]\nBoot mode: {}\nUEFI bitness: {}\nSecure Boot: {}\nUEFI setup mode: {}\nFirmware vendor/version/date: {} / {} / {}\nefivarfs mounted / store readable: {} / {}\nTPM devices detected: {}\nCurrent bootloader: Unknown (not inferred from files)\n\n[Network]\n",
-            utilization,nonempty(&self.storage.raid),f.mode,f.bitness,f.secure_boot,f.setup_mode,f.vendor,f.version,f.release_date,yes_no(f.efivarfs_mounted),yes_no(f.variable_store_readable),f.tpm_devices));
+        result.push_str(&format!(
+            "Disk utilization (bytes):\n{}\nRAID status:\n{}\n\n[Firmware]\nBoot mode: {}\nUEFI bitness: {}\nSecure Boot: {}\nUEFI setup mode: {}\nFirmware vendor/version/date: {} / {} / {}\nefivarfs mounted / store readable: {} / {}\nTPM devices detected: {}\nCurrent bootloader: Unknown (not inferred from files)\n{}\n[Network]\n",
+            utilization,
+            nonempty(&self.storage.raid),
+            f.mode,
+            f.bitness,
+            f.secure_boot,
+            f.setup_mode,
+            f.vendor,
+            f.version,
+            f.release_date,
+            yes_no(f.efivarfs_mounted),
+            yes_no(f.variable_store_readable),
+            f.tpm_devices,
+            self.efi_compatibility.render_summary(),
+        ));
         if self.network.interfaces.is_empty() {
             result.push_str("Interfaces: Unavailable\n");
         }
@@ -1843,7 +1926,7 @@ pub fn planned_target(plan: &InstallPlan, manifest: Option<&DeploymentManifest>)
             ),
     };
     let target = format!(
-        "Distribution: {}\nInit: {init}\n{distro_policy}Kernel package: {kernel} (version determined after installation)\nBootloader: rustaller-boot schema {}\nFirmware: {}\nPartition table: {table}; count: {}\nFAT32: {} MiB at /boot\nRoot: {} at / ({root_size})\nSwapfile: {}; swappiness {}\nHostname: {}\nTimezone: {}\nNetwork: {network}; MTU {}\nIPv6: {}; address preference: {}\nTCP congestion / queue: {} / {}\n{ssh}Profile: {}; tools={}; retain docs={}; cache={}\n",
+        "Distribution: {}\nInit: {init}\n{distro_policy}Kernel package: {kernel} (version determined after installation)\nBootloader: rushb schema {}\nFirmware: {}\nPartition table: {table}; count: {}\nFAT32: {} MiB at /boot\nRoot: {} at / ({root_size})\nSwapfile: {}; swappiness {}\nHostname: {}\nTimezone: {}\nNetwork: {network}; MTU {}\nIPv6: {}; address preference: {}\nTCP congestion / queue: {} / {}\n{ssh}Profile: {}; tools={}; retain docs={}; cache={}\n",
         plan.target,
         crate::targets::boot::VERSION,
         firmware,

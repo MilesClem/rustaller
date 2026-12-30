@@ -10,12 +10,14 @@ fn u64at(b: &[u8], p: usize) -> u64 {
     u64::from_le_bytes(b[p..p + 8].try_into().unwrap())
 }
 
+const BIOS_MAGIC: &[u8] = b"RUSHB-BIOS-1";
+
 pub(super) fn validate_stages(mbr: &[u8], stage: &[u8]) -> Result<()> {
     if mbr.len() != 440
         || &mbr[400..408] != b"RBBOOT01"
         || mbr[408..].iter().any(|b| *b != 0)
         || !(512..=0x69000).contains(&stage.len())
-        || !stage.windows(21).any(|x| x == b"RUSTALLER-BOOT-BIOS-1")
+        || !stage.windows(BIOS_MAGIC.len()).any(|x| x == BIOS_MAGIC)
     {
         return Err("invalid release BIOS stage or schema".into());
     }
@@ -28,8 +30,8 @@ pub(super) fn install(layout: &DiskLayout, work: &Path) -> Result<()> {
         .find(|p| p.role == PartitionRole::Boot)
         .ok_or("missing boot partition")?;
     let end = boot.end_mib.ok_or("unbounded boot partition")?;
-    let mbr = fs::read(work.join("bios-mbr.bin")).map_err(|e| e.to_string())?;
-    let stage = fs::read(work.join("bios-stage2.bin")).map_err(|e| e.to_string())?;
+    let mbr = fs::read(work.join("mbr.bin")).map_err(|e| e.to_string())?;
+    let stage = fs::read(work.join("stage2.bin")).map_err(|e| e.to_string())?;
     let file = layout.open_bios_disk().map_err(|e| e.to_string())?;
     embed(
         &file,
@@ -201,7 +203,7 @@ mod tests {
         let mut mbr = [0u8; 440];
         mbr[400..408].copy_from_slice(b"RBBOOT01");
         let mut stage = [0x90; 777];
-        stage[..21].copy_from_slice(b"RUSTALLER-BOOT-BIOS-1");
+        stage[..BIOS_MAGIC.len()].copy_from_slice(BIOS_MAGIC);
         assert!(embed(&disk, true, 2048, 4096, &mbr, &stage).is_err());
         assert!(embed(&disk, false, 2048, 8192, &mbr, &stage).is_err());
         let mut actual = [0; 512];

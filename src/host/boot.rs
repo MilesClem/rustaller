@@ -1,4 +1,4 @@
-//! Alpine Live kernel command line; target boot configuration belongs to rustaller-boot.
+//! Alpine Live kernel command line; target boot configuration belongs to rushb.
 use crate::targets::install::TTY_COMMAND_LINE;
 use std::fmt;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -16,7 +16,8 @@ mod render;
 mod state;
 use state::{Progress, Wizard};
 
-const PREVIEW: &str = "Linux VPS reinstallation · rustaller-boot target bootloader · Installation erases the selected disk.";
+const PREVIEW: &str =
+    "Linux VPS reinstallation · rushb target bootloader · Installation erases the selected disk.";
 
 struct TerminalMode;
 impl Drop for TerminalMode {

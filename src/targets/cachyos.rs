@@ -710,7 +710,7 @@ pub fn run_firstboot_update<R: CommandRunner>(r: &mut R, root: &Path) -> Result<
     };
     for (args, phase) in [
         (
-            vec!["/usr/local/libexec/rustaller-boot-update", "check"],
+            vec!["/usr/local/libexec/rushb-update", "check"],
             "cachyos-firstboot-check-boot-mount",
         ),
         (
@@ -733,7 +733,7 @@ pub fn run_firstboot_update<R: CommandRunner>(r: &mut R, root: &Path) -> Result<
     checked(
         r,
         &native(
-            &["/usr/local/libexec/rustaller-boot-update", "refresh"],
+            &["/usr/local/libexec/rushb-update", "refresh"],
             "cachyos-firstboot-boot-refresh",
         ),
     )?;

@@ -1192,11 +1192,15 @@ fn arch_module_capability_config(
         ));
     }
     let release = &releases[0];
+    let overlay_root = is_overlayfs(&canonical);
     let builtin_path = release.join("modules.builtin");
     let mut builtins = std::collections::BTreeSet::new();
     match fs::symlink_metadata(&builtin_path) {
         Ok(metadata) => {
-            if !metadata.is_file() || metadata.len() > 4 * 1024 * 1024 || metadata.dev() != device {
+            if !metadata.is_file()
+                || metadata.len() > 4 * 1024 * 1024
+                || (!overlay_root && metadata.dev() != device)
+            {
                 return Err(InstallError::Invalid(
                     "invalid installed built-in module inventory",
                 ));
@@ -1238,7 +1242,7 @@ fn arch_module_capability_config(
             }
             let entry = entry?;
             let metadata = fs::symlink_metadata(entry.path())?;
-            if metadata.dev() != device {
+            if (!overlay_root || metadata.is_dir()) && metadata.dev() != device {
                 return Err(InstallError::Invalid(
                     "installed module inventory crosses filesystem boundary",
                 ));
@@ -1275,6 +1279,21 @@ fn arch_module_capability_config(
     }
     Ok(text)
 }
+fn is_overlayfs(path: &Path) -> bool {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
+    let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: cpath is a valid NUL-terminated path and stat points to valid uninitialized memory.
+    unsafe {
+        libc::statfs(cpath.as_ptr(), stat.as_mut_ptr()) == 0
+            && stat.assume_init().f_type == OVERLAYFS_SUPER_MAGIC
+    }
+}
+
 fn module_name(name: &str) -> Option<&str> {
     let name = name
         .strip_suffix(".xz")
@@ -1416,7 +1435,7 @@ pub(super) fn verify_efi_loader(path: &Path) -> Result<(), InstallError> {
     let size = file.metadata()?.len();
     let mut header = Vec::new();
     file.take(64 * 1024).read_to_end(&mut header)?;
-    rustaller_boot_core::verify_efi_application(&header, size).map_err(|_| invalid())
+    rushb_core::verify_efi_application(&header, size).map_err(|_| invalid())
 }
 
 fn prepare_frpc<R: CommandRunner>(

@@ -134,7 +134,7 @@ This build contains kexec handoff and disk-erasing installation actions. Full fo
 - Run `rustaller` without arguments in an interactive terminal. The main menu includes installation, read-only host inspection, cancellation of installer preparation, and help.
 - System tools > Inspect this host is read-only. An installation requires exact identity-bound confirmation.
 - System tools > Cancel installer preparation cancels held preparation before handoff.
-- `rustaller-boot` uses FAT32 at `/boot`. New target roots support {filesystems}. See the testing documentation for firmware coverage.
+- `rushb` uses FAT32 at `/boot`. New target roots support {filesystems}. See the testing documentation for firmware coverage.
 - Source commit `{}`, uncommitted changes {}.
 - Runtime compatibility `{}`.
 

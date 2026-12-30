@@ -178,16 +178,27 @@ fn container_markers(root: &Path) -> bool {
         ".dockerenv",
         "run/.containerenv",
         "run/systemd/container",
-        "proc/vz",
+        "run/host/container-manager",
     ]
     .iter()
     .any(|path| root.join(path).exists())
+        || (root.join("proc/vz").exists() && !root.join("proc/bc").exists())
         || fs::read(root.join("proc/1/environ")).is_ok_and(|data| {
             data.split(|byte| *byte == 0).any(|entry| {
                 entry
                     .strip_prefix(b"container=")
                     .is_some_and(|value| !value.is_empty())
             })
+        })
+        || fs::read_to_string(root.join("proc/1/cgroup")).is_ok_and(|cgroup| {
+            let lower = cgroup.to_ascii_lowercase();
+            ["docker", "kubepods", "lxc", "containerd", "libpod"]
+                .iter()
+                .any(|marker| lower.contains(marker))
+        })
+        || fs::read_to_string(root.join("proc/sys/kernel/osrelease")).is_ok_and(|release| {
+            let lower = release.to_ascii_lowercase();
+            lower.contains("microsoft-standard-wsl") || lower.contains("-wsl")
         })
 }
 
@@ -236,15 +247,36 @@ pub fn validate_virtualization(root: &Path) -> Result<(), &'static str> {
     if [
         "dev/sev-guest",
         "dev/tdx_guest",
+        "dev/tdx-guest",
         "sys/devices/platform/sev-guest",
         "sys/devices/virtual/misc/tdx_guest",
+        "sys/devices/virtual/misc/tdx-guest",
     ]
     .iter()
     .any(|path| root.join(path).exists())
     {
         return Err("confidential-VM kexec is not validated for this installer");
     }
+    if !root.join("sys/firmware/efi").is_dir() && is_direct_kernel_microvm(root) {
+        return Err(
+            "direct-kernel microVM (such as Firecracker) has no disk firmware bootloader; use provider image controls",
+        );
+    }
     Ok(())
+}
+
+fn is_direct_kernel_microvm(root: &Path) -> bool {
+    let dmi = [
+        "sys/class/dmi/id/sys_vendor",
+        "sys/class/dmi/id/product_name",
+        "sys/class/dmi/id/bios_vendor",
+    ]
+    .iter()
+    .filter_map(|path| fs::read_to_string(root.join(path)).ok())
+    .collect::<Vec<_>>()
+    .join(" ")
+    .to_ascii_lowercase();
+    dmi.contains("firecracker")
 }
 
 /// Source-side gate, before downloading/staging an installer. Firmware
@@ -377,21 +409,22 @@ pub fn parse_lsmem_memory(output: &str) -> Option<u64> {
 
 pub fn parse_dmidecode_memory(output: &str) -> Option<u64> {
     let mut total_mb = 0u64;
-    for line in output
-        .lines()
-        .filter(|line| line.contains("Size") && line.contains("B"))
-    {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        let (Some(value), Some(unit)) = (fields.get(fields.len().checked_sub(2)?), fields.last())
-        else {
+    for line in output.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("Size:") else {
+            continue;
+        };
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        let [value, unit] = fields.as_slice() else {
             continue;
         };
         let Ok(value) = value.parse::<u64>() else {
             continue;
         };
         let size_mb = match *unit {
-            "GB" => value.checked_mul(1024)?,
-            "MB" => value,
+            "TB" | "TiB" => value.checked_mul(1024 * 1024)?,
+            "GB" | "GiB" => value.checked_mul(1024)?,
+            "MB" | "MiB" => value,
+            "KB" | "kB" | "KiB" => value / 1024,
             _ => continue,
         };
         total_mb = total_mb.checked_add(size_mb)?;
@@ -405,12 +438,16 @@ pub fn parse_lshw_memory(output: &str) -> Option<u64> {
         .find(|line| line.to_ascii_lowercase().contains("system memory"))?;
     let value = line.split_whitespace().nth(2)?;
     let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+    let unit = &value[digits.len()..];
     let amount = digits.parse::<u64>().ok()?;
-    if value.contains("GiB") {
-        amount.checked_mul(1024)
-    } else {
-        Some(amount)
-    }
+    let mb = match unit {
+        "TiB" | "TB" => amount.checked_mul(1024 * 1024)?,
+        "GiB" | "GB" => amount.checked_mul(1024)?,
+        "MiB" | "MB" => amount,
+        "KiB" | "KB" | "kB" => amount / 1024,
+        _ => return None,
+    };
+    (mb > 0).then_some(mb)
 }
 
 pub fn parse_memtotal_fallback(proc_meminfo: &str) -> Option<u64> {
@@ -606,5 +643,76 @@ mod boot_environment_tests {
                 .unwrap_err()
                 .contains("confidential")
         );
+    }
+
+    #[test]
+    fn vps_containers_tdx_variants_and_firecracker_microvms_are_rejected() {
+        // cgroup-based container markers without systemd-detect-virt or .dockerenv
+        for marker in [
+            "0::/lxc/101\n",
+            "0::/system.slice/docker-abc.scope\n",
+            "0::/kubepods/pod123\n",
+            "0::/machine.slice/libpod-123.scope\n",
+        ] {
+            let machine = Machine::new();
+            machine.write("proc/1/cgroup", marker.as_bytes());
+            assert!(
+                validate_source_boot(&machine.0)
+                    .unwrap_err()
+                    .contains("containers"),
+                "missed cgroup marker: {marker}"
+            );
+        }
+        // WSL2 kernel release
+        let wsl = Machine::new();
+        wsl.write(
+            "proc/sys/kernel/osrelease",
+            b"5.15.153.1-microsoft-standard-WSL2\n",
+        );
+        assert!(validate_source_boot(&wsl.0).is_err());
+        // OpenVZ host node has both /proc/vz and /proc/bc, whereas container has only /proc/vz
+        let vz_host = Machine::new();
+        vz_host.write("proc/vz/veinfo", b"");
+        vz_host.write("proc/bc/0", b"");
+        assert_eq!(validate_source_boot(&vz_host.0), Ok(BootMode::Bios));
+        // Hyphenated TDX guest device path
+        let tdx = Machine::new();
+        tdx.write("dev/tdx-guest", b"");
+        assert!(
+            validate_source_boot(&tdx.0)
+                .unwrap_err()
+                .contains("confidential")
+        );
+        // Firecracker direct-kernel microVM
+        let fc = Machine::new();
+        fc.write("sys/class/dmi/id/sys_vendor", b"Firecracker\n");
+        assert!(
+            validate_source_boot(&fc.0)
+                .unwrap_err()
+                .contains("Firecracker")
+        );
+    }
+
+    #[test]
+    fn dmidecode_smbios32_volatile_size_does_not_double_count_and_lshw_checks_units() {
+        let smbios32 = concat!(
+            "Memory Device\n",
+            "\tSize: 512 MB\n",
+            "\tVolatile Size: 512 MB\n",
+            "\tCache Size: None\n",
+            "\tLogical Size: 512 MB\n",
+            "Memory Device\n",
+            "\tSize: 1 GiB\n",
+            "\tVolatile Size: 1 GiB\n",
+        );
+        assert_eq!(parse_dmidecode_memory(smbios32), Some(1536));
+        assert_eq!(parse_lshw_memory("System Memory 4GiB\n"), Some(4096));
+        assert_eq!(parse_lshw_memory("System Memory 512MiB\n"), Some(512));
+        assert_eq!(parse_lshw_memory("System Memory 512KiB\n"), None);
+        assert_eq!(
+            parse_lshw_memory("System Memory 2TiB\n"),
+            Some(2 * 1024 * 1024)
+        );
+        assert_eq!(parse_lshw_memory("System Memory 16Bogus\n"), None);
     }
 }

@@ -11,8 +11,8 @@ pub const MAX_CMDLINE_BYTES: usize = 2047;
 pub const MAX_BOOT_PAYLOAD_BYTES: u32 = 512 * 1024 * 1024;
 pub const MAX_INITRD_PAYLOADS: usize = 3;
 pub const BOOT_MENU_KEYS: &[u8] = b"123456789abcdefg";
-pub const CONFIG_PATH: &str = "/rustaller/boot.toml";
-pub const RECOVERY_CONFIG_PATH: &str = "/rustaller/boot.toml.previous";
+pub const CONFIG_PATH: &str = "/rushb/boot.toml";
+pub const RECOVERY_CONFIG_PATH: &str = "/rushb/boot.toml.previous";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Error(&'static str);

@@ -12,6 +12,6 @@ mod initrd;
 // the actual target and validates the resulting PE/COFF EFI application.
 #[cfg(not(target_os = "uefi"))]
 fn main() {
-    eprintln!("build rustaller-boot-uefi for x86_64-unknown-uefi");
+    eprintln!("build rushb-uefi for x86_64-unknown-uefi");
     std::process::exit(1);
 }

@@ -79,7 +79,7 @@ payloads, initramfs and boot configuration. The distribution fixes the kernel
 package and init system. Debian uses debootstrap minbase and systemd. Alpine
 uses OpenRC. Arch uses systemd and authenticated CachyOS packages. Gentoo uses
 the amd64 no-multilib OpenRC stage3 and matching Portage profile.
-The release builds rustaller-boot for UEFI and BIOS. FAT32 is mounted at `/boot`;
+The release builds rushb for UEFI and BIOS. FAT32 is mounted at `/boot`;
 native kernel/initramfs files and immutable Rustaller generations share that
 filesystem. BIOS normally uses MBR with
 FAT32 + root; UEFI uses GPT with ESP + root. BIOS disks at least 2 TiB use GPT
@@ -92,13 +92,13 @@ rendering. `boot/core` owns the bounded TOML schema and Linux command line.
 `boot/uefi` and `boot/bios` provide the firmware entry points. Linux-side
 `targets/bios.rs` verifies raw embedding extents. `targets/boot.rs` installs
 release-built artifacts and maintains generations through the static
-`rustaller-boot-update` helper. [Boot configuration and recovery](ARCHITECTURE.md#boot-subsystem)
+`rushb-update` helper. [Boot configuration and recovery](ARCHITECTURE.md#boot-subsystem)
 
 Refresh scans only flat native `/boot` files, matches each kernel with its
 distribution-specific initramfs name, and stages complete ordinary-file copies
 in a unique generation directory. It checks the recorded FAT UUID, holds a
 Linux-root advisory lock, checks capacity, syncs all payloads, validates every
-configuration reference, and then publishes `rustaller/boot.toml`. The helper
+configuration reference, and then publishes `rushb/boot.toml`. The helper
 checks the staged initramfs against recorded driver requirements and retains a
 previous generation when its matching target module tree remains available.
 FAT publication uses rename and sync. Recovery can restore a validated previous
@@ -212,7 +212,7 @@ On BIOS/MBR, stage two occupies the gap before partition 1. On BIOS/GPT, it occu
 
 ### Boot configuration
 
-The active file is `/boot/rustaller/boot.toml`. Paths in it start at the root of the FAT volume. The example uses illustrative generation names. The installer supplies the actual root UUID and immutable generation paths.
+The active file is `/boot/rushb/boot.toml`. Paths in it start at the root of the FAT volume. The example uses illustrative generation names. The installer supplies the actual root UUID and immutable generation paths.
 
 ```toml
 schema_version = 1
@@ -233,13 +233,13 @@ extra_cmdline = ""
 
 [entries.current]
 version = "6.12.107-cloud-amd64"
-kernel = "/rustaller-42-100/kernel-0"
-initrds = ["/rustaller-42-100/microcode-0", "/rustaller-42-100/initrd-0"]
+kernel = "/rushb-42-100/kernel-0"
+initrds = ["/rushb-42-100/microcode-0", "/rushb-42-100/initrd-0"]
 
 [entries.previous]
 version = "6.12.106-cloud-amd64"
-kernel = "/rustaller-41-999/kernel-0"
-initrds = ["/rustaller-41-999/initrd-0"]
+kernel = "/rushb-41-999/kernel-0"
+initrds = ["/rushb-41-999/initrd-0"]
 ```
 
 The default Linux command line is `root=UUID=<root-uuid> rootfstype=<type> rw console=ttyS0,115200n8 console=tty0`. Edit `[linux]` to change the generated arguments. For example, `extra_cmdline = "panic=15"` appends one argument. Managed arguments such as `root=`, `console=`, `ro` and `rw` have dedicated fields. An explicit `cmdline_override` string replaces the entire generated line.
@@ -273,7 +273,7 @@ for EDD, geometry, conventional-memory and stage-read failures.
 
 The distribution owns its normal kernel, initramfs and module tree. Apk/mkinitfs,
 Debian kernel hooks/initramfs-tools, pacman/mkinitcpio and Gentoo
-installkernel/dracut invoke `/usr/local/libexec/rustaller-boot-update`. Native hooks
+installkernel/dracut invoke `/usr/local/libexec/rushb-update`. Native hooks
 verify the mount point, filesystem root, FAT32 boot record and recorded volume
 serial before writing. The helper selects the newest complete kernel from the
 recorded package family for `current`. Additional complete kernels remain
@@ -284,7 +284,7 @@ metadata. Microcode precedes the initramfs. Identical payloads already in a
 managed generation are reused after byte comparison.
 
 New installations record the verified storage, filesystem and network driver
-requirements in `/etc/rustaller/boot-drivers`. Later refreshes check those
+requirements in `/etc/rushb/drivers`. Later refreshes check those
 requirements against the incoming release and inspect the staged initramfs for
 early-storage modules and their dependencies before publishing. Existing
 installations without recorded requirements retain the release and module-tree
@@ -308,7 +308,7 @@ when preparation of the selected entry fails, for example when its kernel or
 initramfs is missing. UEFI stops at `StartImage` and BIOS stops at the Linux entry
 point. A kernel that starts and hangs or panics requires manual recovery.
 
-A validated recovery document, `/boot/rustaller/boot.toml.previous`, is published
+A validated recovery document, `/boot/rushb/boot.toml.previous`, is published
 before the primary configuration. It keeps a usable older default when the
 native module tree survives, or points to the new complete generation if no
 older default qualifies. The firmware consults this document when it cannot
@@ -318,9 +318,9 @@ configuration and referenced payloads, then restore the recovery file as
 `boot.toml`. After repairing the native kernel or initramfs, run these commands.
 
 ```console
-/usr/local/libexec/rustaller-boot-update check
-/usr/local/libexec/rustaller-boot-update refresh
-/usr/local/libexec/rustaller-boot-update verify
+/usr/local/libexec/rushb-update check
+/usr/local/libexec/rushb-update refresh
+/usr/local/libexec/rushb-update verify
 ```
 
 Native package retention determines whether a previous kernel can keep its
@@ -592,7 +592,7 @@ No alternate source network manager is selected by the acceptance harness.
 
 The `smoke --iso` input is the official Alpine Live test image. Its stock boot
 files and source-image bootloader are harness inputs. Target installations use
-rustaller-boot.
+rushb.
 
 ### Acceptance status
 

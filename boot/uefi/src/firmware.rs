@@ -1,6 +1,6 @@
 use alloc::{format, vec::Vec};
 use core::time::Duration;
-use rustaller_boot_core::{
+use rushb_core::{
     BOOT_MENU_KEYS, CONFIG_PATH, Config, Entry, InitrdLayout, KERNEL_HEADER_BYTES, KernelMode,
     MAX_CONFIG_BYTES, RECOVERY_CONFIG_PATH, verify_linux_kernel,
 };
@@ -26,11 +26,11 @@ fn main() -> Status {
     if let Err(e) = uefi::helpers::init() {
         return e.status();
     }
-    println!("RUSTALLER-BOOT-UEFI-1");
+    println!("RUSHB-UEFI-1");
     match run() {
         Ok(()) => Status::SUCCESS,
         Err(e) => {
-            println!("rustaller-boot: {}", e.status());
+            println!("rushb: {}", e.status());
             e.status()
         }
     }

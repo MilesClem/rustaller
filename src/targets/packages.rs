@@ -280,10 +280,7 @@ pub(super) fn verify_boot_driver_support(
     }
     let groups = [&policy.early, &policy.late]
         .map(|names| names.iter().cloned().collect::<Vec<_>>().join(" "));
-    let text = format!(
-        "RUSTALLER-BOOT-DRIVERS-1\n{target}\n{}\n{}\n",
-        groups[0], groups[1]
-    );
+    let text = format!("RUSHB-DRIVERS-1\n{target}\n{}\n{}\n", groups[0], groups[1]);
     crate::shared::configure::write_config::<ConfigurationError>(
         &root.join(BOOT_DRIVERS),
         text.as_bytes(),
@@ -292,7 +289,7 @@ pub(super) fn verify_boot_driver_support(
     .map_err(|error| error.to_string())
 }
 
-const BOOT_DRIVERS: &str = "etc/rustaller/boot-drivers";
+const BOOT_DRIVERS: &str = "etc/rushb/drivers";
 
 pub(super) struct BootDriverPolicy {
     target: Target,
@@ -307,12 +304,12 @@ impl BootDriverPolicy {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
             Ok(metadata) if metadata.is_file() && metadata.len() <= 16 * 1024 => {}
-            Ok(_) => return Err("invalid Rustaller boot driver policy file".into()),
+            Ok(_) => return Err("invalid rushb driver policy file".into()),
         }
         let text = read_config(&path).map_err(|e| e.to_string())?;
         let lines: Vec<_> = text.lines().collect();
-        let ["RUSTALLER-BOOT-DRIVERS-1", target, early, late] = lines.as_slice() else {
-            return Err("invalid Rustaller boot driver policy".into());
+        let ["RUSHB-DRIVERS-1", target, early, late] = lines.as_slice() else {
+            return Err("invalid rushb driver policy".into());
         };
         let target = match *target {
             "Alpine" => Target::Alpine,
@@ -328,7 +325,7 @@ impl BootDriverPolicy {
                     if name.len() > 128
                         || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                     {
-                        return Err("invalid driver in Rustaller boot driver policy".into());
+                        return Err("invalid driver in rushb driver policy".into());
                     }
                     Ok(name.to_owned())
                 })
@@ -337,7 +334,7 @@ impl BootDriverPolicy {
         let early = names(early)?;
         let late = names(late)?;
         if early.is_empty() || !late.contains("vfat") {
-            return Err("incomplete Rustaller boot driver policy".into());
+            return Err("incomplete rushb driver policy".into());
         }
         Ok(Some(Self {
             target,

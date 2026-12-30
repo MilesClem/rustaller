@@ -39,7 +39,7 @@ binary do not establish that a VPS can reinstall successfully.
 | Arch rolling | pacstrap/pacman, systemd init, dhcpcd, authenticated CachyOS packages | `linux-cachyos-server` |
 | Gentoo rolling | amd64-nomultilib OpenRC stage3, Portage, dracut | `sys-kernel/gentoo-kernel-bin` |
 
-All targets install from Alpine Live and use rustaller-boot. XFS is the default
+All targets install from Alpine Live and use rushb. XFS is the default
 root filesystem and ext4 is the alternative. The Alpine Live handoff kernel is
 selected independently of the installed target. The installer checks kernel
 availability, root filesystem and driver requirements, and the complete
@@ -154,7 +154,7 @@ the partition layout, and the distribution-specific installation budget.
 UEFI installs `/boot/EFI/BOOT/BOOTX64.EFI` without NVRAM entries. BIOS runs the
 release-built secondary loader on the validated whole disk. It uses the reserved
 MBR gap or the dedicated GPT BIOS Boot partition. Both firmware paths use
-`/boot/rustaller/boot.toml`. Kernel updates preserve a distinct previous
+`/boot/rushb/boot.toml`. Kernel updates preserve a distinct previous
 generation when its matching native module tree remains available.
 The TUI boot page offers detected partition sizes where both current mount
 sources resolve to partitions on the selected disk. Reuse copies their sizes
@@ -301,7 +301,7 @@ logical-sector size, partition table, loader and rescue state. BIOS requires a
 512-byte logical-sector disk; 4Kn disks must use UEFI. SeaBIOS with NVMe, PVSCSI or
 virtio-SCSI shows an explicit option-ROM warning.
 
-After installation, the Rustaller Boot menu includes `current`, optional
+After installation, the rushb menu includes `current`, optional
 `previous`, and `rescue`. Rescue reuses the current kernel/initramfs and requests
 systemd rescue or OpenRC single-user mode. It does not reinstall or erase the
 system. Use it when the normal root or service configuration prevents boot.
@@ -546,7 +546,7 @@ Gentoo uses only the official `amd64-nomultilib-openrc` stage3. The matching
 stable no-multilib profile is retained when available. A replacement must be
 verified as no-multilib OpenRC. The final profile and `ABI_X86="64"` are checked.
 OpenRC enables native udev, hostname, hwclock, modules, sysctl, local and SSH
-services. The distribution binary kernel uses dracut and rustaller-boot.
+services. The distribution binary kernel uses dracut and rushb.
 
 ### Optional swap
 
@@ -572,7 +572,7 @@ The target keeps filesystem maintenance tools for the selected root and FAT32
 boot filesystems. Existing installed systems keep their matching boot-update
 helper and filesystem settings.
 
-Rustaller boots Linux from the FAT volume on BIOS and UEFI. The versioned
+rushbs Linux from the FAT volume on BIOS and UEFI. The versioned
 TOML, timeout, serial settings, kernel arguments and recovery procedure are
 described in [ARCHITECTURE.md#boot-subsystem](ARCHITECTURE.md#boot-subsystem). Set the root size field to leave free space
 after root. Its default fills the remaining disk. The estimator checks the
@@ -587,7 +587,7 @@ root and FAT boot partition on the selected disk. [Storage requirements](GUIDE.m
 | Arch | CachyOS server kernel, native full upgrade and ALPM post-transaction hook on kernel pkgbase/initcpio paths after mkinitcpio |
 | Gentoo | traditional installkernel postinst, dracut; alternate boot-generator USE flags disabled |
 
-Hook entry points use the matching static `rustaller-boot-update` helper.
+Hook entry points use the matching static `rushb-update` helper.
 Generated generator guards and a dracut PATH wrapper call that helper. The
 refresh requires FAT `/boot` mounted with the recorded boot UUID,
 valid pinned boot state, safe sources and space for a complete new generation.
@@ -601,10 +601,10 @@ Before writing a new generation, free space must hold all new payloads plus a
 1 MiB reserve while preserving native files and currently referenced generations.
 Consider 1024–2048 MiB for multiple kernels or large initramfs; 512 MiB can fail
 this check. The helper syncs all payloads before replacing
-`/boot/rustaller/boot.toml`. Updates and recovery use ordinary FAT files.
+`/boot/rushb/boot.toml`. Updates and recovery use ordinary FAT files.
 Keep the matched helper on existing installations. Direct Gentoo invocations
 of `/usr/bin/dracut` that bypass the PATH wrapper require an explicit
-`/usr/local/libexec/rustaller-boot-update refresh` after output is complete.
+`/usr/local/libexec/rushb-update refresh` after output is complete.
 
 ## Security and trust boundaries
 
@@ -623,7 +623,7 @@ in [testing](ARCHITECTURE.md#testing-and-acceptance), not inferred from compilat
 | Debian | Debian archive keyring, authenticated release metadata, package index hashes and APT signatures |
 | Arch | Trusted archlinux-keyring and required Arch package signatures. CachyOS uses a pinned official archive SHA-256, full release-key fingerprint and native database and package signatures. |
 | Gentoo | Trusted release primary/subkey binding for the latest-stage3 index, DIGESTS and archive signature. The worker verifies the SHA-512 and exact `amd64-nomultilib-openrc` archive identity, timestamp and size before disk erasure. |
-| rustaller-boot | Firmware artifacts built from the release source, checked for the expected format and schema, hashed and embedded in the worker |
+| rushb | Firmware artifacts built from the release source, checked for the expected format and schema, hashed and embedded in the worker |
 | Rustaller release | Matching static host/worker, SHA-256 checksums, source/build metadata and license |
 
 Official source addresses/parsers are centralized in `host::sources`. Downloads
@@ -701,7 +701,7 @@ Kernel capability checks concern the installed target kernel; offline configurat
 does not prove active settings, DNS reachability or external SSH access.
 
 Kexec requires source kernel support, available tools and an admissible lockdown/
-firmware state. EFI requires 64-bit firmware and disabled Secure Boot. rustaller-boot uses
+firmware state. EFI requires 64-bit firmware and disabled Secure Boot. rushb uses
 the UEFI fallback path without NVRAM changes; firmware honoring it still needs
 testing. BIOS embedding uses the reserved MBR gap or explicit GPT stage2 partition.
 Package/initramfs/boot/SSH verification failures stop finalization. The final
