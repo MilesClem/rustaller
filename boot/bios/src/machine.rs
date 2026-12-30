@@ -1,55 +1,69 @@
+//! Thin Rust FFI bridge over the native BIOS assembly layer (entry.S & e820_x86.S).
+//! Runs in 16-bit real mode (BIOS INT thunks) + flat 32-bit protected mode with
+//! paging disabled (zero page tables) before native 32-bit Linux kernel entry.
 use crate::Result;
 use alloc::format;
 use core::{
     alloc::{GlobalAlloc, Layout},
-    arch::{asm, global_asm},
+    arch::global_asm,
     ptr, slice,
-    sync::atomic::{AtomicUsize, Ordering},
 };
-use rushb_core::BIOS_LOAD_LIMIT;
+
 global_asm!(include_str!("entry.S"), options(att_syntax));
+global_asm!(include_str!("e820_x86.S"));
+
 unsafe extern "C" {
     pub fn read_sectors(low: u32, high: u32, count: u32) -> u32;
-    fn console_service(service: u32, c: u32) -> u32;
-    fn rustaller_memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void;
-    fn rustaller_memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32;
     pub fn enter_linux(address: u32) -> !;
+    fn rushb_halt() -> !;
+    fn rushb_arena_init(start: u32, size: u32);
+    fn rushb_arena_alloc(size: usize, align: usize) -> *mut u8;
+    fn rushb_serial_init(baud: u32);
+    fn rushb_message(ptr: *const u8, len: usize, serial: u32);
+    fn rushb_key(serial: u32) -> u32;
+    fn rushb_wait();
+    fn rushb_e820_allocate(
+        map: *const Region,
+        map_len: u32,
+        size: u32,
+        align: u32,
+        minimum: u64,
+        limit: u64,
+        used: *const UsedRange,
+        used_len: u32,
+    ) -> u32;
 }
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct UsedRange {
+    start: u32,
+    len: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<UsedRange>() == 8);
+    assert!(core::mem::offset_of!(UsedRange, start) == 0);
+    assert!(core::mem::offset_of!(UsedRange, len) == 4);
+};
+
 pub fn halt() -> ! {
-    loop {
-        unsafe {
-            asm!("cli", "hlt", options(nomem, nostack));
-        }
-    }
+    unsafe { rushb_halt() }
 }
 
 // After E820 validation the parser owns one private arena until kernel entry.
 // No other processor or interrupt handler runs Rust or uses this memory.
-static NEXT: AtomicUsize = AtomicUsize::new(0);
-static END: AtomicUsize = AtomicUsize::new(0);
 struct Arena;
 #[global_allocator]
 static ALLOC: Arena = Arena;
 unsafe impl GlobalAlloc for Arena {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        let old = NEXT.load(Ordering::Relaxed);
-        let Some(p) = old.checked_next_multiple_of(l.align()) else {
-            return ptr::null_mut();
-        };
-        let Some(end) = p.checked_add(l.size()) else {
-            return ptr::null_mut();
-        };
-        if old == 0 || end > END.load(Ordering::Relaxed) {
-            return ptr::null_mut();
-        }
-        NEXT.store(end, Ordering::Relaxed);
-        p as *mut u8
+        unsafe { rushb_arena_alloc(l.size(), l.align()) }
     }
     unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
 }
 pub fn init_heap(start: u32, size: u32) {
-    NEXT.store(start as usize, Ordering::Relaxed);
-    END.store((start + size) as usize, Ordering::Relaxed);
+    unsafe { rushb_arena_init(start, size) }
 }
 
 #[derive(Clone, Copy)]
@@ -59,11 +73,14 @@ pub struct Region {
     pub size: u64,
     pub kind: u32,
 }
-impl Region {
-    fn end(self) -> u64 {
-        self.start + self.size
-    }
-}
+
+const _: () = {
+    assert!(core::mem::size_of::<Region>() == 20);
+    assert!(core::mem::offset_of!(Region, start) == 0);
+    assert!(core::mem::offset_of!(Region, size) == 8);
+    assert!(core::mem::offset_of!(Region, kind) == 16);
+};
+
 pub fn map(count: u32) -> Result<&'static [Region]> {
     if !(1..=128).contains(&count) {
         return Err("invalid E820 map");
@@ -78,6 +95,7 @@ pub fn map(count: u32) -> Result<&'static [Region]> {
     }
     Ok(regions)
 }
+
 // Pick the highest aligned gap in usable memory below limit. Reserved E820
 // entries take precedence even when a firmware supplies overlapping records.
 pub fn allocate(
@@ -88,46 +106,32 @@ pub fn allocate(
     limit: u64,
     used: &[(u32, u32)],
 ) -> Result<u32> {
-    if size == 0 || !align.is_power_of_two() {
+    if size == 0 || !align.is_power_of_two() || used.len() > 8 {
         return Err("invalid physical allocation request");
     }
-    let mut best = 0;
-    for &r in map.iter().filter(|r| r.kind == 1) {
-        let low = r.start.max(minimum);
-        let mut high = r.end().min(limit).min(BIOS_LOAD_LIMIT);
-        while let Some(start) = high
-            .checked_sub(u64::from(size))
-            .map(|v| v & !(u64::from(align) - 1))
-        {
-            if start < low {
-                break;
-            }
-            let end = start + u64::from(size);
-            let overlap = map
-                .iter()
-                .filter(|r| r.kind != 1 && r.size != 0)
-                .map(|r| (r.start, r.end()))
-                .chain(
-                    used.iter()
-                        .map(|&(p, n)| (u64::from(p), u64::from(p) + u64::from(n))),
-                )
-                .filter(|&(p, q)| p < end && start < q)
-                .map(|(p, _)| p)
-                .min();
-            if let Some(p) = overlap {
-                high = p;
-            } else {
-                best = best.max(start as u32);
-                break;
-            }
-        }
+    let mut ranges = [UsedRange { start: 0, len: 0 }; 8];
+    for (dst, &(start, len)) in ranges.iter_mut().zip(used.iter()) {
+        *dst = UsedRange { start, len };
     }
+    let best = unsafe {
+        rushb_e820_allocate(
+            map.as_ptr(),
+            map.len() as u32,
+            size,
+            align,
+            minimum,
+            limit,
+            ranges.as_ptr(),
+            used.len() as u32,
+        )
+    };
     if best == 0 {
         Err("insufficient contiguous E820 RAM")
     } else {
         Ok(best)
     }
 }
+
 pub fn report_map(map: &[Region], serial: bool) {
     let mut usable = 0u64;
     for (index, region) in map.iter().enumerate() {
@@ -152,99 +156,23 @@ pub fn report_map(map: &[Region], serial: bool) {
 }
 
 pub unsafe fn ram<'a>(start: u32, len: u32) -> &'a mut [u8] {
-    // Caller has reserved this nonoverlapping physical range under identity
-    // mapping, or owns it through the explicit low-memory map in entry.S.
+    // Caller has reserved this nonoverlapping physical range under flat
+    // 32-bit identity mapping, or owns it through the low-memory map in entry.S.
     unsafe { slice::from_raw_parts_mut(start as *mut u8, len as usize) }
 }
-fn input(port: u16) -> u8 {
-    let value: u8;
-    unsafe { asm!("in al, dx",in("dx")port,out("al")value,options(nomem,nostack,preserves_flags)) };
-    value
-}
-fn output(port: u16, v: u8) {
-    unsafe { asm!("out dx, al",in("dx")port,in("al")v,options(nomem,nostack,preserves_flags)) };
-}
+
 pub fn serial_init(baud: u32) {
-    let div = 115200 / baud;
-    output(0x3f9, 0);
-    output(0x3fb, 0x80);
-    output(0x3f8, div as u8);
-    output(0x3f9, 0);
-    output(0x3fb, 3);
-    output(0x3fa, 7);
-    output(0x3fc, 3);
-}
-pub fn message(text: &str, serial: bool) {
-    for byte in text.bytes() {
-        unsafe {
-            console_service(2, byte.into());
-        }
-        if serial {
-            for _ in 0..10000 {
-                let s = input(0x3fd);
-                if s == 0xff {
-                    break;
-                }
-                if s & 32 != 0 {
-                    output(0x3f8, byte);
-                    break;
-                }
-            }
-        }
-    }
-}
-pub fn key(serial: bool) -> u8 {
-    if serial {
-        let s = input(0x3fd);
-        if s != 255 && s & 1 != 0 {
-            return input(0x3f8);
-        }
-    }
-    unsafe { console_service(1, 0) as u8 }
-}
-pub fn wait() {
-    unsafe {
-        console_service(3, 0);
-    }
+    unsafe { rushb_serial_init(baud) }
 }
 
-// The freestanding target has no libc. Assembly provides the bulk copy and
-// compare loops; volatile byte operations keep the remaining Rust routines
-// from being lowered into calls back to the same symbols.
-use core::ffi::c_void;
-#[unsafe(no_mangle)]
-unsafe extern "C" fn memcpy(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-    unsafe { rustaller_memcpy(dst, src, n) }
+pub fn message(text: &str, serial: bool) {
+    unsafe { rushb_message(text.as_ptr(), text.len(), u32::from(serial)) }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn memset(dst: *mut c_void, value: i32, n: usize) -> *mut c_void {
-    unsafe {
-        asm!("rep stosb",inout("edi")dst=>_,in("al")value as u8,inout("ecx")n=>_,options(nostack,preserves_flags))
-    };
-    dst
+
+pub fn key(serial: bool) -> u8 {
+    unsafe { rushb_key(u32::from(serial)) as u8 }
 }
-#[unsafe(no_mangle)]
-unsafe extern "C" fn memmove(dst: *mut c_void, src: *const c_void, n: usize) -> *mut c_void {
-    if (dst as usize) > src as usize && (dst as usize) - (src as usize) < n {
-        for i in (0..n).rev() {
-            unsafe {
-                dst.cast::<u8>()
-                    .add(i)
-                    .write_volatile(src.cast::<u8>().add(i).read_volatile())
-            }
-        }
-    } else {
-        unsafe {
-            memcpy(dst, src, n);
-        }
-    }
-    dst
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn memcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-    unsafe { rustaller_memcmp(a, b, n) }
-}
-#[unsafe(no_mangle)]
-unsafe extern "C" fn bcmp(a: *const c_void, b: *const c_void, n: usize) -> i32 {
-    unsafe { memcmp(a, b, n) }
+
+pub fn wait() {
+    unsafe { rushb_wait() }
 }
