@@ -1282,7 +1282,7 @@ fn arch_module_capability_config(
 fn is_overlayfs(path: &Path) -> bool {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
-    const OVERLAYFS_SUPER_MAGIC: i64 = 0x794c_7630;
+    const OVERLAYFS_SUPER_MAGIC: u32 = 0x794c_7630;
     let Ok(cpath) = CString::new(path.as_os_str().as_bytes()) else {
         return false;
     };
@@ -1290,7 +1290,7 @@ fn is_overlayfs(path: &Path) -> bool {
     // SAFETY: cpath is a valid NUL-terminated path and stat points to valid uninitialized memory.
     unsafe {
         libc::statfs(cpath.as_ptr(), stat.as_mut_ptr()) == 0
-            && stat.assume_init().f_type == OVERLAYFS_SUPER_MAGIC
+            && stat.assume_init().f_type == OVERLAYFS_SUPER_MAGIC.into()
     }
 }
 
