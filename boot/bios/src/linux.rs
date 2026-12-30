@@ -46,12 +46,12 @@ fn select(cfg: &Config) -> &Entry {
 fn config(fat: &mut Fat, path: &str) -> Result<Config> {
     let file = fat.file(path)?;
     if file.size as usize > MAX_CONFIG_BYTES {
-        return Err("oversize boot.toml");
+        return Err("oversize config.toml");
     }
     let mut buf = vec![0; file.size as usize];
     fat.bytes(file, 0, &mut buf)?;
-    Config::parse(core::str::from_utf8(&buf).map_err(|_| "boot.toml encoding")?)
-        .map_err(|_| "invalid boot.toml")
+    Config::parse(core::str::from_utf8(&buf).map_err(|_| "config.toml encoding")?)
+        .map_err(|_| "invalid config.toml")
 }
 pub fn boot(count: u32) -> Result<()> {
     const HEAP: u32 = 8 * 1024 * 1024;

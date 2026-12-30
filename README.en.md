@@ -60,7 +60,7 @@ Private keys never enter the installation plan and are not copied to the target.
 - **Read-only source, in-memory installation.** Partitioning and writes happen in Alpine Live, with the target mounted at `/os`.
 - **Authenticated resources.** Official metadata, signatures and hashes are checked, while each distribution's native package-manager verification remains enabled.
 - **One network stack.** Every target uses dhcpcd for addresses, routes and DNS, without NetworkManager or systemd-networkd.
-- **Explicit boot generations.** The BIOS/UEFI loaders share `boot.toml` and support `current` / `previous` generations plus a recovery configuration.
+- **Explicit boot generations.** The BIOS/UEFI loaders share `config.toml` and support `current` / `previous` generations plus a recovery configuration.
 - **Failure stays recoverable.** A failed installation does not request the final reboot; rescue SSH and local consoles remain available.
 - **RAM logs.** In Live, run `rustaller-log` over SSH to follow progress, or `rustaller-log --snapshot` for the last 80 lines. Two 1 MiB segments are kept until reboot.
 

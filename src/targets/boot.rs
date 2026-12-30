@@ -17,8 +17,8 @@ pub(super) type Result<T> = std::result::Result<T, String>;
 pub const VERSION: &str = "1";
 const BIOS_STATE: &str = "RUSHB-1-BIOS";
 const NATIVE_EFI_STATE: &str = "RUSHB-1-EFI";
-const BACKUP_CONFIG: &str = "rushb/boot.toml.previous";
-const NATIVE_CONFIG: &str = "rushb/boot.toml";
+const BACKUP_CONFIG: &str = "rushb/config.toml.previous";
+const NATIVE_CONFIG: &str = "rushb/config.toml";
 const WORKER: &str = "usr/local/libexec/rushb-update";
 fn cmd(program: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> CommandSpec {
     CommandSpec::new(program, args)
@@ -495,7 +495,7 @@ fn refresh_inner(runner: &mut impl CommandRunner, root: &Path, installing: bool)
     let recovery = validated_config(&boot, BACKUP_CONFIG, state.firmware)?;
     let active_toml = primary.as_ref().or(recovery.as_ref()).map(|(text, _)| text);
     if active_toml.is_none() && !installing {
-        return Err("boot.toml and its recovery copy are missing".into());
+        return Err("config.toml and its recovery copy are missing".into());
     }
     let mut family = selected_family(root, active_toml.map(String::as_str))?;
     cleanup_temporaries(&boot)?;
@@ -675,9 +675,9 @@ pub fn verify(root: &Path) -> Result<()> {
     let policy = BootDriverPolicy::read(root)?;
     let boot = root.join("boot");
     let (text, cfg) = validated_config(&boot, NATIVE_CONFIG, state.firmware)?
-        .ok_or("active boot.toml missing")?;
+        .ok_or("active config.toml missing")?;
     if !root_identity(&text, &state)? {
-        return Err("boot.toml root identity differs from recorded install state".into());
+        return Err("config.toml root identity differs from recorded install state".into());
     }
     for entry in &cfg.entries {
         if (managed_current(&entry.name) || managed_previous(&entry.name))
@@ -1590,7 +1590,7 @@ mod tests {
             extra_cmdline: None,
         };
         d.write(
-            "boot/rushb/boot.toml",
+            "boot/rushb/config.toml",
             &rushb_core::create("UUID=1234-abcd", "btrfs", &[entry]).unwrap(),
         );
         d
@@ -1634,7 +1634,7 @@ mod tests {
         ].into_iter().chain(outputs))
     }
     fn config(d: &Scratch) -> rushb_core::Config {
-        rushb_core::Config::parse(&d.read("boot/rushb/boot.toml")).unwrap()
+        rushb_core::Config::parse(&d.read("boot/rushb/config.toml")).unwrap()
     }
     #[test]
     fn package_removal_keeps_older_supported_fallback_instead_of_just_replaced_kernel() {
@@ -1649,7 +1649,7 @@ mod tests {
         fixture_kernel_release(&d, "6.3-fixture");
         refresh(&mut mount_runner(&d, 500000), &d.0).unwrap();
         assert_eq!(config(&d).entry("previous"), Some(&supported));
-        let backup = rushb_core::Config::parse(&d.read("boot/rushb/boot.toml.previous")).unwrap();
+        let backup = rushb_core::Config::parse(&d.read("boot/rushb/config.toml.previous")).unwrap();
         assert_eq!(backup.default_entry().kernel, supported.kernel);
         verify(&d.0).unwrap();
 
@@ -1682,7 +1682,7 @@ mod tests {
             "module payload",
         );
         d.write("boot/initramfs-linux.img", "regenerated initramfs");
-        let active = d.read("boot/rushb/boot.toml");
+        let active = d.read("boot/rushb/config.toml");
         let mut runner =
             mount_runner_with(&d, 500000, [CommandOutput::new(Some(0), vec![], vec![])]);
         let error = refresh(&mut runner, &d.0).unwrap_err();
@@ -1696,13 +1696,13 @@ mod tests {
                 .to_string_lossy()
                 .contains("/boot/rushb-")
         );
-        assert_eq!(d.read("boot/rushb/boot.toml"), active);
+        assert_eq!(d.read("boot/rushb/config.toml"), active);
 
         let modules = b"usr/lib/modules/6.1-fixture/kernel/test.ko\n".to_vec();
         let mut runner =
             mount_runner_with(&d, 500000, [CommandOutput::new(Some(0), modules, vec![])]);
         refresh(&mut runner, &d.0).unwrap();
-        assert_ne!(d.read("boot/rushb/boot.toml"), active);
+        assert_ne!(d.read("boot/rushb/config.toml"), active);
     }
     #[test]
     fn selected_family_stays_current_and_unrelated_updates_preserve_previous() {
@@ -1730,15 +1730,15 @@ mod tests {
         refresh(&mut mount_runner(&d, 500000), &d.0).unwrap();
         assert_eq!(config(&d).entry("previous"), Some(&previous));
         fs::remove_file(d.0.join("boot/vmlinuz-linux")).unwrap();
-        let before = d.read("boot/rushb/boot.toml");
+        let before = d.read("boot/rushb/config.toml");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rushb/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/config.toml"), before);
     }
     #[test]
     fn refresh_pins_root_identity_retains_custom_policy_and_copies_only_changed_payloads() {
         let d = generation_fixture();
         record_kernel_family(&d.0, "linux").unwrap();
-        let old = d.read("boot/rushb/boot.toml");
+        let old = d.read("boot/rushb/config.toml");
         let edited = old
             .replace(
                 "root = \"UUID=1234-abcd\"",
@@ -1754,10 +1754,10 @@ mod tests {
                 "[linux]\ncmdline_override='root=/dev/user ro' # explicit full override",
             )
             + "\n[entries.rescue] # custom entry\nkernel='/rushb-1-1/kernel-0'\ninitrds=['/rushb-1-1/initrd-0'] # custom initrd\n";
-        d.write("boot/rushb/boot.toml", &edited);
+        d.write("boot/rushb/config.toml", &edited);
         assert!(verify(&d.0).is_err());
         refresh(&mut mount_runner(&d, 1025), &d.0).unwrap();
-        let new = d.read("boot/rushb/boot.toml");
+        let new = d.read("boot/rushb/config.toml");
         let cfg = config(&d);
         assert_eq!(cfg.linux.root, "UUID=1234-abcd");
         assert_eq!(cfg.linux.rootfstype, "btrfs");
@@ -1813,12 +1813,12 @@ mod tests {
         record_kernel_family(&d.0, "linux-cachyos-server").unwrap();
         kernel(&d, "boot/vmlinuz-linux-cachyos", "cachyos");
         d.write("boot/initramfs-linux-cachyos.img", "cachyos-initrd");
-        let before = d.read("boot/rushb/boot.toml");
+        let before = d.read("boot/rushb/config.toml");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rushb/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/config.toml"), before);
         kernel(&d, "boot/vmlinuz-linux-cachyos-server", "cachyos-server");
         assert!(refresh(&mut mount_runner(&d, 500000), &d.0).is_err());
-        assert_eq!(d.read("boot/rushb/boot.toml"), before);
+        assert_eq!(d.read("boot/rushb/config.toml"), before);
         d.write(
             "boot/initramfs-linux-cachyos-server.img",
             "cachyos-server-initrd",

@@ -250,12 +250,12 @@ fn kvm_ovmf_fallback_supports_grub_limine_and_rushb() {
             &[dp_harddrive(1, 2), dp_filepath("\\EFI\\BOOT\\BOOTX64.EFI")],
         ),
     );
-    // Append ESP mount and valid x64 BOOTX64.EFI + rushb/boot.toml
+    // Append ESP mount and valid x64 BOOTX64.EFI + rushb/config.toml
     let mut mounts = fs::read_to_string(root.0.join("proc/self/mountinfo")).unwrap();
     mounts.push_str("31 20 8:1 / /boot rw - vfat /dev/vda1 rw\n");
     write_bytes(&root, "proc/self/mountinfo", mounts.as_bytes());
     write_valid_x64_efi(&root, "boot/EFI/BOOT/BOOTX64.EFI");
-    write_bytes(&root, "boot/rushb/boot.toml", b"schema_version = 1\n");
+    write_bytes(&root, "boot/rushb/config.toml", b"schema_version = 1\n");
 
     let report = EfiCompatibilityReport::probe(&root.0, "gpt", 4096, StorageTransport::Nvme);
     assert_eq!(report.firmware_profile, FirmwareProfile::OvmfEdk2);

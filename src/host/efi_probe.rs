@@ -1035,7 +1035,7 @@ fn probe_esp(root: &Path) -> EspObservation {
 
     let mut loaders = std::collections::BTreeSet::new();
     if find_child_ci(&esp_root, "rushb")
-        .and_then(|d| find_child_ci(&d, "boot.toml"))
+        .and_then(|d| find_child_ci(&d, "config.toml"))
         .is_some()
     {
         loaders.insert(ObservedLoader::Rushb);

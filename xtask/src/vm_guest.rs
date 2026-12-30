@@ -415,7 +415,7 @@ fn verify_ipv6(
     Ok(())
 }
 fn config_path() -> &'static str {
-    "/boot/rushb/boot.toml"
+    "/boot/rushb/config.toml"
 }
 fn verify_boot(text: &str, filesystem: &str) -> Result<(), String> {
     if !text.contains("[entries.current]")
@@ -567,11 +567,11 @@ fn native_kernel_update(
 ) -> Result<(), String> {
     let before = fs::read_to_string(config_path()).map_err(|e| e.to_string())?;
     let edited = before.replace(
-        "extra_cmdline = \"\"",
-        "extra_cmdline = \"rustaller_vm=preserved\" # acceptance",
+        "cmdline = \"\"",
+        "cmdline = \"rustaller_vm=preserved\" # acceptance",
     );
     if edited == before {
-        return Err("no installer-generated extra_cmdline field".into());
+        return Err("no installer-generated cmdline field".into());
     }
     fs::write(config_path(), &edited).map_err(|e| e.to_string())?;
     match target {

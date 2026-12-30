@@ -154,7 +154,7 @@ the partition layout, and the distribution-specific installation budget.
 UEFI installs `/boot/EFI/BOOT/BOOTX64.EFI` without NVRAM entries. BIOS runs the
 release-built secondary loader on the validated whole disk. It uses the reserved
 MBR gap or the dedicated GPT BIOS Boot partition. Both firmware paths use
-`/boot/rushb/boot.toml`. Kernel updates preserve a distinct previous
+`/boot/rushb/config.toml`. Kernel updates preserve a distinct previous
 generation when its matching native module tree remains available.
 The TUI boot page offers detected partition sizes where both current mount
 sources resolve to partitions on the selected disk. Reuse copies their sizes
@@ -601,7 +601,7 @@ Before writing a new generation, free space must hold all new payloads plus a
 1 MiB reserve while preserving native files and currently referenced generations.
 Consider 1024–2048 MiB for multiple kernels or large initramfs; 512 MiB can fail
 this check. The helper syncs all payloads before replacing
-`/boot/rushb/boot.toml`. Updates and recovery use ordinary FAT files.
+`/boot/rushb/config.toml`. Updates and recovery use ordinary FAT files.
 Keep the matched helper on existing installations. Direct Gentoo invocations
 of `/usr/bin/dracut` that bypass the PATH wrapper require an explicit
 `/usr/local/libexec/rushb-update refresh` after output is complete.

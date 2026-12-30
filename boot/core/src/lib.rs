@@ -1,4 +1,5 @@
-//! The versioned Linux boot policy shared by the installer and firmware.
+//! The Linux boot policy shared by the installer and firmware.
+//! Users configure kernel arguments directly in `/boot/rushb/config.toml` (similar to GRUB).
 #![no_std]
 
 extern crate alloc;
@@ -11,8 +12,8 @@ pub const MAX_CMDLINE_BYTES: usize = 2047;
 pub const MAX_BOOT_PAYLOAD_BYTES: u32 = 512 * 1024 * 1024;
 pub const MAX_INITRD_PAYLOADS: usize = 3;
 pub const BOOT_MENU_KEYS: &[u8] = b"123456789abcdefg";
-pub const CONFIG_PATH: &str = "/rushb/boot.toml";
-pub const RECOVERY_CONFIG_PATH: &str = "/rushb/boot.toml.previous";
+pub const CONFIG_PATH: &str = "/rushb/config.toml";
+pub const RECOVERY_CONFIG_PATH: &str = "/rushb/config.toml.previous";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Error(&'static str);
@@ -79,8 +80,10 @@ pub struct Entry {
 #[serde(default, deny_unknown_fields)]
 pub struct Boot {
     pub default: String,
+    #[serde(alias = "timeout")]
     pub timeout_seconds: u8,
     pub serial: bool,
+    #[serde(alias = "baudrate")]
     pub serial_baudrate: u32,
 }
 impl Default for Boot {
@@ -104,7 +107,7 @@ pub struct Linux {
     pub mode: String,
     #[serde(default = "default_consoles")]
     pub consoles: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "cmdline")]
     pub extra_cmdline: String,
     pub cmdline_override: Option<String>,
 }
@@ -121,12 +124,16 @@ pub struct Config {
     pub linux: Linux,
     pub entries: Vec<Entry>,
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
-    schema_version: u32,
-    #[serde(default)]
-    boot: Boot,
+    schema_version: Option<u32>,
+    default: Option<String>,
+    timeout: Option<u8>,
+    serial: Option<bool>,
+    baudrate: Option<u32>,
+    boot: Option<Boot>,
     linux: Linux,
     entries: BTreeMap<String, Paths>,
 }
@@ -136,24 +143,35 @@ struct Paths {
     version: Option<String>,
     kernel: String,
     initrds: Vec<String>,
+    #[serde(alias = "cmdline")]
     extra_cmdline: Option<String>,
 }
 
 impl Config {
     pub fn parse(text: &str) -> Result<Self, Error> {
         if text.len() > MAX_CONFIG_BYTES {
-            return Err(Error("boot.toml exceeds 32 KiB"));
+            return Err(Error("config.toml exceeds 32 KiB"));
         }
         let document: Document =
-            toml::from_str(text).map_err(|_| Error("invalid boot.toml syntax, field or type"))?;
-        if document.schema_version != 1 {
-            return Err(Error("unsupported boot.toml schema_version"));
+            toml::from_str(text).map_err(|_| Error("invalid config.toml syntax, field or type"))?;
+        if document.schema_version.is_some_and(|v| v != 1) {
+            return Err(Error("unsupported config.toml schema_version"));
         }
-        if document.boot.timeout_seconds > 60
-            || !matches!(
-                document.boot.serial_baudrate,
-                9600 | 19200 | 38400 | 57600 | 115200
-            )
+        let mut boot = document.boot.unwrap_or_default();
+        if let Some(default) = document.default {
+            boot.default = default;
+        }
+        if let Some(timeout) = document.timeout {
+            boot.timeout_seconds = timeout;
+        }
+        if let Some(serial) = document.serial {
+            boot.serial = serial;
+        }
+        if let Some(baudrate) = document.baudrate {
+            boot.serial_baudrate = baudrate;
+        }
+        if boot.timeout_seconds > 60
+            || !matches!(boot.serial_baudrate, 9600 | 19200 | 38400 | 57600 | 115200)
         {
             return Err(Error("invalid boot timeout or serial baudrate"));
         }
@@ -169,7 +187,7 @@ impl Config {
             })
             .collect();
         let config = Self {
-            boot: document.boot,
+            boot,
             linux: document.linux,
             entries,
         };
@@ -394,6 +412,9 @@ pub use efi::{
     verify_efi_application, verify_linux_kernel,
 };
 
+#[cfg(target_arch = "x86_64")]
+pub mod config_asm;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,7 +437,8 @@ mod tests {
         assert!(stream.append(1).is_err());
         assert!(InitrdLayout::default().append(u64::MAX).is_err());
     }
-    const POLICY: &str = r#"schema_version = 1
+    const POLICY: &str = r#"default = "current"
+timeout = 3
 [linux]
 root = "UUID=1234-abcd"
 rootfstype = "btrfs"
@@ -452,7 +474,7 @@ initrds = ["/generation/early", "/generation/initramfs"]
             assert!(
                 Config::parse(&POLICY.replace(
                     "[entries.current]",
-                    &format!("extra_cmdline='{extra}'\n[entries.current]")
+                    &format!("cmdline='{extra}'\n[entries.current]")
                 ))
                 .is_err()
             );
@@ -485,8 +507,19 @@ initrds = ["/generation/early", "/generation/initramfs"]
     #[cfg(feature = "edit")]
     #[test]
     fn identity_refresh_retains_custom_entry_comments_default_and_explicit_override() {
-        let text=POLICY.replace("[linux]","[boot]\ndefault='rescue' # chosen entry\n[linux]\ncmdline_override='root=/dev/custom ro' # explicit override")
-            .replace("root = \"UUID=1234-abcd\"","root = \"UUID=1234-abcd\" # recorded root")
+        let text = POLICY
+            .replace(
+                "default = \"current\"",
+                "default = \"rescue\" # chosen entry",
+            )
+            .replace(
+                "[linux]",
+                "[linux]\ncmdline_override='root=/dev/custom ro' # explicit override",
+            )
+            .replace(
+                "root = \"UUID=1234-abcd\"",
+                "root = \"UUID=1234-abcd\" # recorded root",
+            )
             + "\n[entries.rescue] # custom menu\nkernel='/custom/kernel' # custom image\ninitrds=['/custom/initrd'] # custom stream\n";
         let cfg = Config::parse(&text).unwrap();
         let updated =
@@ -510,10 +543,10 @@ initrds = ["/generation/early", "/generation/initramfs"]
     #[test]
     fn parser_bounds_ambiguity_and_paths() {
         for bad in [
-            POLICY.replace("= 1", "= 2"),
-            POLICY.replace("= 1", "= 1\nschema_version = 1"),
-            POLICY.replace("[linux]", "[boot]\ndefault='missing'\n[linux]"),
-            POLICY.replace("[linux]", "[boot]\ntimeout_seconds=200\n[linux]"),
+            format!("schema_version = 2\n{POLICY}"),
+            format!("schema_version = 1\nschema_version = 1\n{POLICY}"),
+            POLICY.replace("default = \"current\"", "default = \"missing\""),
+            POLICY.replace("timeout = 3", "timeout = 200"),
             POLICY.replace("[linux]", "unknown=4\n[linux]"),
             POLICY.replace("/generation/vmlinuz", "/generation/../kernel"),
             POLICY.replace("/generation/early", "/GENERATION/INITRAMFS"),
@@ -525,12 +558,14 @@ initrds = ["/generation/early", "/generation/initramfs"]
     #[cfg(feature = "edit")]
     #[test]
     fn publication_preserves_comments_and_user_policy() {
-        let text=POLICY.replace("[linux]", "[boot]\ntimeout_seconds=12 # slow serial console\n[linux]\nextra_cmdline='panic=3' # keep");
+        let text = POLICY
+            .replace("timeout = 3", "timeout = 12 # slow serial console")
+            .replace("[linux]", "[linux]\ncmdline = 'panic=3' # keep");
         let mut current = Config::parse(&text).unwrap().default_entry().clone();
         current.kernel = "/new/kernel".into();
         let updated = replace_entries(&text, &[current]).unwrap();
-        assert!(updated.contains("timeout_seconds=12 # slow serial console"));
-        assert!(updated.contains("extra_cmdline='panic=3' # keep"));
+        assert!(updated.contains("timeout = 12 # slow serial console"));
+        assert!(updated.contains("cmdline = 'panic=3' # keep"));
         assert!(
             Config::parse(&updated)
                 .unwrap()

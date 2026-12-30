@@ -98,7 +98,7 @@ Refresh scans only flat native `/boot` files, matches each kernel with its
 distribution-specific initramfs name, and stages complete ordinary-file copies
 in a unique generation directory. It checks the recorded FAT UUID, holds a
 Linux-root advisory lock, checks capacity, syncs all payloads, validates every
-configuration reference, and then publishes `rushb/boot.toml`. The helper
+configuration reference, and then publishes `rushb/config.toml`. The helper
 checks the staged initramfs against recorded driver requirements and retains a
 previous generation when its matching target module tree remains available.
 FAT publication uses rename and sync. Recovery can restore a validated previous
@@ -212,16 +212,13 @@ On BIOS/MBR, stage two occupies the gap before partition 1. On BIOS/GPT, it occu
 
 ### Boot configuration
 
-The active file is `/boot/rushb/boot.toml`. Paths in it start at the root of the FAT volume. The example uses illustrative generation names. The installer supplies the actual root UUID and immutable generation paths.
+The active file is `/boot/rushb/config.toml`. Paths in it start at the root of the FAT volume. The example uses illustrative generation names. The installer supplies the actual root UUID and immutable generation paths.
 
 ```toml
-schema_version = 1
-
-[boot]
 default = "current"
-timeout_seconds = 3
+timeout = 3
 serial = true
-serial_baudrate = 115200
+baudrate = 115200
 
 [linux]
 root = "UUID=01234567-89ab-cdef-0123-456789abcdef"
@@ -229,7 +226,7 @@ rootfstype = "xfs"
 rootflags = ""
 mode = "rw"
 consoles = ["ttyS0,115200n8", "tty0"]
-extra_cmdline = ""
+cmdline = ""
 
 [entries.current]
 version = "6.12.107-cloud-amd64"
@@ -242,7 +239,7 @@ kernel = "/rushb-41-999/kernel-0"
 initrds = ["/rushb-41-999/initrd-0"]
 ```
 
-The default Linux command line is `root=UUID=<root-uuid> rootfstype=<type> rw console=ttyS0,115200n8 console=tty0`. Edit `[linux]` to change the generated arguments. For example, `extra_cmdline = "panic=15"` appends one argument. Managed arguments such as `root=`, `console=`, `ro` and `rw` have dedicated fields. An explicit `cmdline_override` string replaces the entire generated line.
+The default Linux command line is `root=UUID=<root-uuid> rootfstype=<type> rw console=ttyS0,115200n8 console=tty0`. Edit `[linux]` directly in `/boot/rushb/config.toml` (similar to GRUB) to change kernel arguments: `cmdline = "panic=15"` appends arguments, managed arguments such as `root=`, `console=`, `ro` and `rw` have dedicated fields, and `cmdline_override` replaces the entire generated line.
 
 Both loaders use the same maintained TOML parser and policy code. Limits are 32 KiB for the configuration, 2047 printable ASCII bytes for the Linux command line, 240 bytes for a FAT path, three initrd files per entry and 16 entries across two generations. The timeout ranges from 0 to 60 seconds. Serial rates are 9600, 19200, 38400, 57600 and 115200. These settings control the loader's optional serial interface. Firmware console redirection and the kernel's `consoles` setting are independent. The displayed key selects an entry once. Enter or an expired timeout selects `boot.default`.
 
@@ -308,14 +305,14 @@ when preparation of the selected entry fails, for example when its kernel or
 initramfs is missing. UEFI stops at `StartImage` and BIOS stops at the Linux entry
 point. A kernel that starts and hangs or panics requires manual recovery.
 
-A validated recovery document, `/boot/rushb/boot.toml.previous`, is published
+A validated recovery document, `/boot/rushb/config.toml.previous`, is published
 before the primary configuration. It keeps a usable older default when the
 native module tree survives, or points to the new complete generation if no
 older default qualifies. The firmware consults this document when it cannot
 read or parse the primary configuration. A malformed user edit stops automatic
 publication. From rescue, mount the expected boot filesystem, verify the saved
 configuration and referenced payloads, then restore the recovery file as
-`boot.toml`. After repairing the native kernel or initramfs, run these commands.
+`config.toml`. After repairing the native kernel or initramfs, run these commands.
 
 ```console
 /usr/local/libexec/rushb-update check

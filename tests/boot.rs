@@ -160,7 +160,7 @@ mod generations {
     use std::{fs, os::unix::fs::symlink};
     use support::Scratch;
 
-    const CONFIG: &str = "boot/rushb/boot.toml";
+    const CONFIG: &str = "boot/rushb/config.toml";
     fn write_kernel(d: &Scratch, path: &str, label: &str) {
         let mut bytes = vec![0u8; 4608];
         bytes[0..2].copy_from_slice(b"MZ");
@@ -277,10 +277,8 @@ mod generations {
         d.write("boot/rushb---/kernel-0", "unmanaged file");
         d.write(
             CONFIG,
-            &d.read(CONFIG).replace(
-                "extra_cmdline = \"\"",
-                "extra_cmdline = \"panic=3\" # retain me",
-            ),
+            &d.read(CONFIG)
+                .replace("cmdline = \"\"", "cmdline = \"panic=3\" # retain me"),
         );
         d.write("boot/intel-ucode.img", "early microcode");
         write_kernel(&d, "boot/vmlinuz-lts", "new-kernel");
@@ -370,7 +368,7 @@ mod generations {
         d.write(CONFIG, "unsupported user edit");
         assert!(refresh(&mut runner(&d, 500000), &d.0).is_err());
         assert_eq!(d.read(CONFIG), "unsupported user edit");
-        assert!(rushb_core::Config::parse(&d.read("boot/rushb/boot.toml.previous")).is_ok());
+        assert!(rushb_core::Config::parse(&d.read("boot/rushb/config.toml.previous")).is_ok());
     }
     #[test]
     fn legacy_efi_state_is_never_reinterpreted_as_a_boot_mount() {
@@ -663,7 +661,7 @@ initrds = ["/generation/initrd"]
 [entries.rescue]
 kernel = "/generation/kernel"
 initrds = ["/generation/initrd"]
-extra_cmdline = "single systemd.unit=rescue.target"
+cmdline = "single systemd.unit=rescue.target"
 "#;
     let config = rushb_core::Config::parse(text).unwrap();
     let current = config

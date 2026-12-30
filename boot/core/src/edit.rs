@@ -1,16 +1,14 @@
-//! Format-preserving editing is linked only into Linux tooling.
+//! Format-preserving editing of `/boot/rushb/config.toml`, linked only into Linux tooling.
 use super::*;
 use alloc::string::ToString;
 use toml_edit::{Array, DocumentMut, Item, Table, value};
 
 pub fn create(root: &str, rootfstype: &str, entries: &[Entry]) -> Result<String, Error> {
     let mut doc = DocumentMut::new();
-    doc["schema_version"] = value(1);
-    doc["boot"] = Item::Table(Table::new());
-    doc["boot"]["default"] = value("current");
-    doc["boot"]["timeout_seconds"] = value(3);
-    doc["boot"]["serial"] = value(true);
-    doc["boot"]["serial_baudrate"] = value(115200);
+    doc["default"] = value("current");
+    doc["timeout"] = value(3);
+    doc["serial"] = value(true);
+    doc["baudrate"] = value(115200);
     doc["linux"] = Item::Table(Table::new());
     doc["linux"]["root"] = value(root);
     doc["linux"]["rootfstype"] = value(rootfstype);
@@ -20,7 +18,7 @@ pub fn create(root: &str, rootfstype: &str, entries: &[Entry]) -> Result<String,
         ""
     });
     doc["linux"]["mode"] = value("rw");
-    doc["linux"]["extra_cmdline"] = value("");
+    doc["linux"]["cmdline"] = value("");
     publish(doc, entries)
 }
 
@@ -28,7 +26,7 @@ pub fn replace_entries(text: &str, entries: &[Entry]) -> Result<String, Error> {
     Config::parse(text)?;
     let doc = text
         .parse::<DocumentMut>()
-        .map_err(|_| Error("cannot edit boot.toml"))?;
+        .map_err(|_| Error("cannot edit config.toml"))?;
     publish(doc, entries)
 }
 
@@ -54,17 +52,19 @@ pub fn replace_entries_for_root_and_default(
     Config::parse(text)?;
     let mut doc = text
         .parse::<DocumentMut>()
-        .map_err(|_| Error("cannot edit boot.toml"))?;
+        .map_err(|_| Error("cannot edit config.toml"))?;
     string_value(&mut doc["linux"]["root"], root);
     string_value(&mut doc["linux"]["rootfstype"], rootfstype);
     if let Some(default) = default {
-        if !doc.contains_key("boot") {
-            doc["boot"] = Item::Table(Table::new());
+        if doc.get("boot").and_then(Item::as_table).is_some() && !doc.contains_key("default") {
+            string_value(&mut doc["boot"]["default"], default);
+        } else {
+            string_value(&mut doc["default"], default);
         }
-        string_value(&mut doc["boot"]["default"], default);
     }
     publish(doc, entries)
 }
+
 fn string_value(item: &mut Item, text: &str) {
     let decor = item.as_value().map(|v| v.decor().clone());
     *item = value(text);
@@ -100,8 +100,13 @@ fn publish(mut doc: DocumentMut, entries: &[Entry]) -> Result<String, Error> {
             *fields["initrds"].as_value_mut().expect("array").decor_mut() = decor;
         }
         if let Some(extra) = &entry.extra_cmdline {
-            string_value(&mut fields["extra_cmdline"], extra);
+            if fields.contains_key("extra_cmdline") && !fields.contains_key("cmdline") {
+                string_value(&mut fields["extra_cmdline"], extra);
+            } else {
+                string_value(&mut fields["cmdline"], extra);
+            }
         } else {
+            fields.remove("cmdline");
             fields.remove("extra_cmdline");
         }
         section[&entry.name] = Item::Table(fields);

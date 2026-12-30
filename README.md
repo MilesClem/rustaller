@@ -52,7 +52,7 @@ Alpine Live 和新系统默认仅允许通过公钥以 `root` 登录。请确认
 - **原系统只读，安装在内存中进行。** 分区与写入发生在 Alpine Live，目标系统挂载于 `/os`。
 - **资源来源可信。** 校验官方元数据、签名与哈希，并保留各发行版原生包管理器的签名验证。
 - **网络栈统一。** 所有目标系统由 dhcpcd 管理地址、路由与 DNS；不引入 NetworkManager 或 systemd-networkd。
-- **引导世代清晰。** 自研 BIOS/UEFI 引导器读取同一份 `boot.toml`，支持 `current` / `previous` 代际与恢复配置。
+- **引导世代清晰。** 自研 BIOS/UEFI 引导器读取同一份 `config.toml`，支持 `current` / `previous` 代际与恢复配置。
 - **失败留在 Live。** 安装失败不会请求最终重启，救援 SSH 与控制台仍可使用。
 - **内存日志。** 通过 SSH 登录 Alpine Live 后运行 `rustaller-log` 实时查看，或用 `rustaller-log --snapshot` 查看末尾 80 行。日志最多保留两段，每段 1 MiB，重启后消失。
 
