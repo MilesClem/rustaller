@@ -251,15 +251,20 @@ pub(crate) fn read_sysfs_identifier(path: &Path) -> io::Result<String> {
     Ok(value.to_owned())
 }
 
+pub(crate) fn is_scsi_device(sysfs: &Path) -> bool {
+    fs::canonicalize(sysfs.join("device/subsystem"))
+        .is_ok_and(|path| path == Path::new("/sys/bus/scsi"))
+}
+
 /// Some virtio-scsi devices expose only a vendor-specific designator. Linux's
 /// SCSI wwid attribute returns EINVAL for that format. Accept only a complete,
 /// single ASCII logical-unit designator, never an arbitrary VPD byte string.
 pub(crate) fn scsi_vendor_serial(sysfs: &Path) -> io::Result<String> {
     use std::io::Read;
-    let device = sysfs.join("device");
-    if fs::canonicalize(device.join("subsystem"))? != Path::new("/sys/bus/scsi") {
+    if !is_scsi_device(sysfs) {
         return Err(io::Error::other("unrecognized disk WWID error"));
     }
+    let device = sysfs.join("device");
     let mut page = Vec::new();
     fs::File::open(device.join("vpd_pg83"))?
         .take(4 + 4 + 255 + 1)

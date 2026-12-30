@@ -423,8 +423,14 @@ pub(crate) fn observe_disk<R: CommandRunner>(
     };
     // Prefer values common to udev and mdev boots. Virtio and SATA expose
     // serial in different attributes and older virtio kernels may omit it.
+    // Newer Linux SCSI kernels expose device/serial unconditionally and return
+    // ENXIO when the target provides no VPD page 0x80 unit serial.
     for key in ["serial", "device/serial"] {
-        let native = disk::read_sysfs_identifier(&sysfs.join(key))?;
+        let native = match disk::read_sysfs_identifier(&sysfs.join(key)) {
+            Ok(native) => native,
+            Err(error) if is_absent_scsi_serial_error(key, &error, sysfs) => String::new(),
+            Err(error) => return Err(error.into()),
+        };
         if !native.is_empty() {
             serial = native;
             break;
@@ -560,6 +566,12 @@ fn check_vpd_serial(id: &str, observed: &str) -> Result<(), HandoffError> {
         ));
     }
     Ok(())
+}
+
+fn is_absent_scsi_serial_error(key: &str, error: &io::Error, sysfs: &Path) -> bool {
+    key == "device/serial"
+        && error.raw_os_error() == Some(libc::ENXIO)
+        && disk::is_scsi_device(sysfs)
 }
 
 fn serial_is_usable(value: &str) -> bool {
@@ -1814,6 +1826,40 @@ mod tests {
         assert!(check_vpd_serial("vm-disk", "different").is_err());
         for invalid in ["", "unknown", "00000", "None", "n/a"] {
             assert!(check_vpd_serial(invalid, "").is_err());
+        }
+    }
+
+    #[test]
+    fn absent_scsi_serial_enxio_tolerance_is_narrow() {
+        let scratch = Scratch::new();
+        let scsi_sysfs = scratch.0.join("scsi-disk");
+        fs::create_dir_all(scsi_sysfs.join("device")).unwrap();
+        let enxio = io::Error::from_raw_os_error(libc::ENXIO);
+        let einval = io::Error::from_raw_os_error(libc::EINVAL);
+        assert!(!is_absent_scsi_serial_error("serial", &enxio, &scsi_sysfs));
+        assert!(!is_absent_scsi_serial_error(
+            "device/serial",
+            &einval,
+            &scsi_sysfs
+        ));
+        assert!(!is_absent_scsi_serial_error(
+            "device/serial",
+            &enxio,
+            &scsi_sysfs
+        ));
+        if Path::new("/sys/bus/scsi").exists() {
+            symlink("/sys/bus/scsi", scsi_sysfs.join("device/subsystem")).unwrap();
+            assert!(is_absent_scsi_serial_error(
+                "device/serial",
+                &enxio,
+                &scsi_sysfs
+            ));
+            assert!(!is_absent_scsi_serial_error("serial", &enxio, &scsi_sysfs));
+            assert!(!is_absent_scsi_serial_error(
+                "device/serial",
+                &einval,
+                &scsi_sysfs
+            ));
         }
     }
 

@@ -193,10 +193,41 @@ fn collect_network_at<R: CommandRunner>(
         } else {
             "-6"
         };
-        let rules = capture(
-            runner,
-            &spec("ip", [version, "rule", "show"], "handoff-routing-rules"),
-        )?;
+        let rules = if family == AddressFamily::Ipv6
+            && !root.join("proc/sys/net/ipv6").exists()
+            && result.iter().all(|nic| {
+                nic.ipv6_addresses.is_empty()
+                    && nic.ipv6_gateway.is_none()
+                    && !nic.dhcp6
+                    && !nic.accept_ra
+            }) {
+            let output = runner
+                .run(
+                    &spec("ip", [version, "rule", "show"], "handoff-routing-rules")
+                        .env("LC_ALL", "C")
+                        .inspection_limits()
+                        .stderr_mode(OutputMode::Capture),
+                )
+                .map_err(HandoffError::from)?;
+            if output.status != Some(0) {
+                if output.status == Some(255) && output.stdout.is_empty() {
+                    continue;
+                }
+                return Err(HandoffError::Command(
+                    crate::command::CommandError::Failed {
+                        program: "ip".into(),
+                        status: output.status,
+                    },
+                ));
+            }
+            String::from_utf8(output.stdout)
+                .map_err(|_| network_error("non-UTF-8 ip rule output"))?
+        } else {
+            capture(
+                runner,
+                &spec("ip", [version, "rule", "show"], "handoff-routing-rules"),
+            )?
+        };
         let routes = capture(
             runner,
             &spec(
@@ -290,12 +321,21 @@ fn active_dhcpcd(root: &Path, name: &str) -> Result<Option<DhcpcdOwner>, Handoff
         || network_error("unsupported or competing dhcpcd runtime state; use explicit networking");
     let mut owner = None;
     for dir in ["run", "run/dhcpcd"] {
-        for (file, ipv4_only) in [
+        let mut files = vec![
             ("dhcpcd.pid".to_owned(), false),
             (format!("dhcpcd.{name}.pid"), false),
             (format!("dhcpcd.{name}-4.pid"), true),
             (format!("dhcpcd.{name}-6.pid"), false),
-        ] {
+        ];
+        if dir == "run/dhcpcd" {
+            files.extend([
+                ("pid".to_owned(), false),
+                (format!("{name}.pid"), false),
+                (format!("{name}-4.pid"), true),
+                (format!("{name}-6.pid"), false),
+            ]);
+        }
+        for (file, mut ipv4_only) in files {
             let Some(raw_pid) = optional_network_file(&root.join(dir).join(&file))? else {
                 continue;
             };
@@ -319,6 +359,14 @@ fn active_dhcpcd(root: &Path, name: &str) -> Result<Option<DhcpcdOwner>, Handoff
             }
             if file.ends_with("-6.pid") {
                 return Err(invalid());
+            }
+            if !ipv4_only
+                && let Ok(cmdline) = fs::read(proc.join("cmdline"))
+                && let Ok(text) = std::str::from_utf8(&cmdline)
+                && text.contains("[ip4]")
+                && !text.contains("[ip6]")
+            {
+                ipv4_only = true;
             }
             if owner.replace(DhcpcdOwner { ipv4_only }).is_some() {
                 return Err(invalid());
@@ -359,6 +407,7 @@ fn dhcpcd_policy<R: CommandRunner>(
             ["noipv6" | "ipv4only"] => noipv6 = true,
             ["noipv6rs"] => nora = true,
             ["nodhcp6"] => nodhcp6 = true,
+            ["duid"] | ["vendorclassid"] => {}
             [
                 "hostname" | "persistent" | "rapid_commit" | "require" | "option" | "slaac"
                 | "nohook" | "timeout" | "waitip",
@@ -571,6 +620,18 @@ fn validate_inherited_routes(
         if gateway
             .as_deref()
             .is_some_and(|g| destination.trim_end_matches(if v6 { "/128" } else { "/32" }) == g)
+        {
+            continue;
+        }
+        if !v6
+            && nic.dhcp4
+            && field("proto") == Some("dhcp")
+            && field("scope") == Some("link")
+            && destination
+                .strip_suffix("/32")
+                .unwrap_or(destination)
+                .parse::<Ipv4Addr>()
+                .is_ok()
         {
             continue;
         }
@@ -844,6 +905,59 @@ mod tests {
                 .iter()
                 .all(|call| matches!(call.program.to_str(), Some("ip" | "dhcpcd")))
         );
+    }
+
+    #[test]
+    fn dhcpcd_per_interface_pidfile_slash32_routes_and_disabled_ipv6_are_accepted() {
+        let root = Scratch::new("source-dhcpcd-debian13");
+        let proc = root.0.join("proc/805");
+        fs::create_dir_all(&proc).unwrap();
+        symlink("/usr/sbin/dhcpcd", proc.join("exe")).unwrap();
+        fs::write(proc.join("cmdline"), b"dhcpcd: eth0 [ip4]\0").unwrap();
+        let pid = root.0.join("run/dhcpcd/eth0.pid");
+        fs::create_dir_all(pid.parent().unwrap()).unwrap();
+        fs::write(&pid, "805\n").unwrap();
+        let conf = root.0.join("etc/dhcpcd.conf");
+        fs::create_dir_all(conf.parent().unwrap()).unwrap();
+        fs::write(
+            &conf,
+            "hostname\nduid\npersistent\nvendorclassid\noption classless_static_routes\nrequire dhcp_server_identifier\nslaac private\n",
+        )
+        .unwrap();
+        let route = "default via 10.255.100.1 dev eth0 proto dhcp src 198.51.100.10 metric 1002\n";
+        let routes = format!(
+            "{route}10.255.100.1 dev eth0 proto dhcp scope link src 198.51.100.10 metric 1002\n10.255.100.6 dev eth0 proto dhcp scope link src 198.51.100.10 metric 1002\n"
+        );
+        let mut runner = MockRunner::new([
+            out(0, "2: eth0: <UP> mtu 1500 link/ether 52:54:00:12:34:56\n"),
+            out(
+                0,
+                "2: eth0 inet 198.51.100.10/32 scope global dynamic eth0\n",
+            ),
+            out(0, ""),
+            out(0, "ip_address=198.51.100.10\n"),
+            out(0, route),
+            out(0, ""),
+            out(0, RULES),
+            out(0, &routes),
+            CommandOutput::new(
+                Some(255),
+                vec![],
+                b"RTNETLINK answers: Address family not supported by protocol\n".to_vec(),
+            ),
+        ]);
+        let network = collect_network_at(&mut runner, &root.0).unwrap();
+        assert!(network[0].dhcp4);
+        assert!(!network[0].dhcp6);
+        assert!(!network[0].accept_ra);
+        assert_eq!(network[0].ipv4_addresses, ["198.51.100.10/32"]);
+        assert_eq!(network[0].ipv4_gateway.as_deref(), Some("10.255.100.1"));
+
+        // Manager PID file layout (/run/dhcpcd/pid) used by Gentoo and Alpine.
+        fs::remove_file(&pid).unwrap();
+        fs::write(root.0.join("run/dhcpcd/pid"), "805\n").unwrap();
+        let manager = active_dhcpcd(&root.0, "eth0").unwrap().unwrap();
+        assert!(manager.ipv4_only);
     }
 
     #[test]

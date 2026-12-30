@@ -1019,6 +1019,16 @@ fn enable_services<R: CommandRunner>(
             )?;
         }
     } else {
+        if target == Target::Debian {
+            // Debian's dhcpcd package enables the global dhcpcd.service unit on
+            // install; disable it so only the per-interface dhcpcd@ units run.
+            chroot_checked(
+                runner,
+                root,
+                ["systemctl", "disable", "dhcpcd.service"],
+                "target-disable-global-dhcpcd",
+            )?;
+        }
         for nic in &manifest.network {
             chroot_checked(
                 runner,
