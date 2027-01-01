@@ -220,6 +220,7 @@ kernel = "/rushb-1-1/kernel-0"
 initrds = ["/rushb-1-1/initrd-0"]
 "#;
         assert!(parse_asm(base).is_ok());
+        assert!(crate::Config::parse(base).is_ok());
         for bad in [
             format!("schema_version = 2\n{base}"),
             base.replace("default = \"current\"", "default = \"missing\""),
@@ -229,9 +230,129 @@ initrds = ["/rushb-1-1/initrd-0"]
             format!("timeout = 99\n{base}"),
             format!("baudrate = 12345\n{base}"),
             format!("unknown_key = 1\n{base}"),
+            // Duplicate sections and keys
+            format!("{base}\n[linux]\nmode = \"ro\"\n"),
+            format!("timeout = 3\ntimeout = 5\n{base}"),
+            format!("[boot]\nschema_version = 1\n{base}"),
+            base.replace(
+                "rootfstype = \"ext4\"",
+                "rootfstype = \"ext4\"\nrootfstype = \"xfs\"",
+            ),
+            base.replace(
+                "kernel = \"/rushb-1-1/kernel-0\"",
+                "kernel = \"/rushb-1-1/kernel-0\"\nkernel = \"/rushb-1-1/kernel-1\"",
+            ),
+            // Managed arguments in [linux] cmdline or entry cmdline (including quoted)
+            base.replace(
+                "[entries.current]",
+                "cmdline = \"root=/dev/sda1\"\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "cmdline = '\"root=/dev/sda1\"'\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "cmdline = \"quiet ro\"\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "cmdline = \"console=ttyS1\"\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "cmdline = \"initrd=/foo\"\n[entries.current]",
+            ),
+            format!("{base}cmdline = \"rw\"\n"),
+            format!("{base}cmdline = \"   \"\n"),
+            // Blank cmdline_override
+            base.replace(
+                "[entries.current]",
+                "cmdline_override = \"   \"\n[entries.current]",
+            ),
+            // Invalid rootflags, consoles, and duplicate console devices
+            base.replace(
+                "[entries.current]",
+                "rootflags = \"bad flag\"\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "consoles = [\",115200n8\"]\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "consoles = [\"ttyS0,115200n8\", \"ttyS0,9600n8\"]\n[entries.current]",
+            ),
+            base.replace(
+                "[entries.current]",
+                "consoles = [\"ttyS0;bad\"]\n[entries.current]",
+            ),
+            // Invalid version and case-insensitive initrd/kernel duplicates
+            format!("{base}version = \"\"\n"),
+            format!("{base}version = \"6.12 bad\"\n"),
+            base.replace(
+                "initrds = [\"/rushb-1-1/initrd-0\"]",
+                "initrds = [\"/RUSHB-1-1/KERNEL-0\"]",
+            ),
+            base.replace(
+                "initrds = [\"/rushb-1-1/initrd-0\"]",
+                "initrds = [\"/rushb-1-1/initrd-0\", \"/RUSHB-1-1/INITRD-0\"]",
+            ),
+            // Assembled cmdline overflow (> 2047 bytes)
+            base.replace(
+                "[entries.current]",
+                &format!("cmdline = \"{}\"\n[entries.current]", "a".repeat(2020)),
+            ),
             base.repeat(200),
         ] {
-            assert!(parse_asm(&bad).is_err(), "expected failure for: {bad}");
+            assert!(parse_asm(&bad).is_err(), "asm parser should reject: {bad}");
+            assert!(
+                crate::Config::parse(&bad).is_err(),
+                "rust parser should also reject: {bad}"
+            );
         }
+    }
+
+    #[test]
+    fn asm_matches_rust_on_trimmed_sections_top_precedence_and_empty_consoles() {
+        let text = r#"
+default = "current"
+timeout = 7
+serial = false
+baudrate = 57600
+
+[ boot ]
+default = "rescue"
+timeout_seconds = 12
+serial = true
+serial_baudrate = 9600
+
+[ linux ]
+root = "UUID=abcd-1234"
+rootfstype = "ext4"
+consoles = []
+cmdline = "quiet rodata=off"
+
+[ entries.current ]
+version = "6.12.1-arch1+1"
+kernel = "/rushb-1-1/kernel-0"
+initrds = ["/rushb-1-1/initrd-0"]
+"#;
+        let rust_cfg = crate::Config::parse(text).expect("rust parse");
+        let asm_cfg = parse_asm(text).expect("asm parse");
+        assert_eq!(asm_cfg.timeout, u32::from(rust_cfg.boot.timeout_seconds));
+        assert_eq!(asm_cfg.serial, u32::from(rust_cfg.boot.serial));
+        assert_eq!(asm_cfg.baudrate, rust_cfg.boot.serial_baudrate);
+        assert_eq!(cstr(&asm_cfg.default_name), rust_cfg.boot.default);
+        assert_eq!(asm_cfg.console_count, 0);
+        assert_eq!(
+            build_cmdline_asm(&asm_cfg, 0).as_deref(),
+            Some(
+                rust_cfg
+                    .cmdline_for_entry(rust_cfg.default_entry())
+                    .unwrap()
+                    .as_str()
+            )
+        );
     }
 }

@@ -148,12 +148,12 @@ efi_main:
     mov edx, dword ptr [r13 + 0x005C] // cfg.baudrate (zero-extended u64)
     mov r8d, dword ptr [r10 + 0x10]   // ReceiveFifoDepth
     mov r9d, 1000                     // Timeout = 1000 us
-    mov eax, dword ptr [r10 + 0x18]   // Parity
-    mov dword ptr [rsp + 32], eax
-    mov eax, dword ptr [r10 + 0x14]   // DataBits
-    mov byte ptr [rsp + 40], al
-    mov eax, dword ptr [r10 + 0x1c]   // StopBits
-    mov dword ptr [rsp + 48], eax
+    mov eax, dword ptr [r10 + 0x18]   // Parity (zero-extended u64)
+    mov qword ptr [rsp + 32], rax
+    movzx eax, byte ptr [r10 + 0x14]  // DataBits (u8 zero-extended u64)
+    mov qword ptr [rsp + 40], rax
+    mov eax, dword ptr [r10 + 0x1c]   // StopBits (zero-extended u64)
+    mov qword ptr [rsp + 48], rax
     call qword ptr [rcx + 0x10]       // Serial->SetAttributes
     test rax, rax
     jz 25f
@@ -176,13 +176,18 @@ efi_main:
     cmp dword ptr [rip + g_started], 0
     jne 75f
 
-    // Check if distinct previous entry exists
+    // Check if a distinct previous entry exists (differing kernel or initrds)
     mov r13, qword ptr [rip + g_cfg]
     mov ebx, dword ptr [r13 + 0x0068] // previous_index (i32)
     test ebx, ebx
     js 75f
     cmp ebx, r14d
     je 75f
+    mov ecx, r14d
+    mov edx, ebx
+    call uefi_entries_differ
+    test eax, eax
+    jz 75f
 
     lea rcx, [rip + uefi_s_fallback]
     call uefi_print_ascii
@@ -204,15 +209,22 @@ efi_main:
     mov rax, 0x800000000000000e       // EFI_NOT_FOUND
 90:
     mov r15, rax
-    lea rcx, [rip + uefi_s_err]
-    call uefi_print_ascii
+    mov rcx, r15
+    call uefi_print_boot_error
     mov rax, r15
 95:
-    // Free RawBootConfig pool allocation if allocated
+    // Close ESP root handle and free RawBootConfig pool allocation if present
     mov r15, rax
+    mov rcx, qword ptr [rip + g_root]
+    test rcx, rcx
+    jz 96f
+    mov qword ptr [rip + g_root], 0
+    call qword ptr [rcx + 0x10]       // File->Close
+96:
     mov rcx, qword ptr [rip + g_cfg]
     test rcx, rcx
     jz 98f
+    mov qword ptr [rip + g_cfg], 0
     mov r12, qword ptr [rip + g_bs]
     call qword ptr [r12 + 0x48]       // BootServices->FreePool
 98:
@@ -226,6 +238,124 @@ efi_main:
     pop rsi
     pop rdi
     pop rbp
+    pop rbx
+    ret
+
+// ---------------------------------------------------------------------------
+// uefi_print_boot_error(rcx = EFI_STATUS)
+// Formats "rushb: boot failed (0x<16-HEX>)\r\n" and writes to ConOut/Serial.
+// ---------------------------------------------------------------------------
+.p2align 4
+uefi_print_boot_error:
+    push rbx
+    push rdi
+    push rsi
+    sub rsp, 32
+    // 3 pushes (24) + 8 ret + 32 = 64 (16-byte aligned!)
+
+    mov rbx, rcx
+    lea rdi, [rip + g_ascii_buf]
+    lea rsi, [rip + uefi_s_err_prefix]
+1:
+    mov al, byte ptr [rsi]
+    test al, al
+    jz 2f
+    mov byte ptr [rdi], al
+    inc rsi
+    inc rdi
+    jmp 1b
+2:
+    lea rsi, [rip + uefi_s_hex_digits]
+    mov ecx, 16
+3:
+    rol rbx, 4
+    mov eax, ebx
+    and eax, 0x0f
+    mov al, byte ptr [rsi + rax]
+    mov byte ptr [rdi], al
+    inc rdi
+    dec ecx
+    jnz 3b
+
+    mov byte ptr [rdi], ')'
+    mov byte ptr [rdi + 1], 0x0d
+    mov byte ptr [rdi + 2], 0x0a
+    mov byte ptr [rdi + 3], 0
+
+    lea rcx, [rip + g_ascii_buf]
+    call uefi_print_ascii
+
+    add rsp, 32
+    pop rsi
+    pop rdi
+    pop rbx
+    ret
+
+// ---------------------------------------------------------------------------
+// uefi_entries_differ(ecx = idx_a, edx = idx_b) -> eax = 1 if payloads differ, 0 if identical
+// Compares kernel path, initrd_count, and ordered initrd paths of two entries in g_cfg.
+// ---------------------------------------------------------------------------
+.p2align 4
+uefi_entries_differ:
+    push rbx
+    push rdi
+    push rsi
+    mov r8, qword ptr [rip + g_cfg]
+    mov eax, ecx
+    shl rax, 12
+    lea r9, [r8 + 0x2000 + rax]       // r9 = &entries[idx_a]
+    mov eax, edx
+    shl rax, 12
+    lea r10, [r8 + 0x2000 + rax]      // r10 = &entries[idx_b]
+
+    // Compare kernel paths
+    lea rsi, [r9 + 0x0D8]
+    lea rdi, [r10 + 0x0D8]
+    xor ecx, ecx
+1:
+    mov al, byte ptr [rsi + rcx]
+    cmp al, byte ptr [rdi + rcx]
+    jne 8f
+    test al, al
+    jz 2f
+    inc ecx
+    jmp 1b
+2:
+    // Compare initrd_count
+    mov ebx, dword ptr [r9 + 0x1CC]
+    cmp ebx, dword ptr [r10 + 0x1CC]
+    jne 8f
+
+    // Compare each initrd path
+    xor edx, edx
+3:
+    cmp edx, ebx
+    jae 9f
+    imul rax, rdx, 244
+    lea rsi, [r9 + 0x1D0 + rax]
+    lea rdi, [r10 + 0x1D0 + rax]
+    xor ecx, ecx
+4:
+    mov al, byte ptr [rsi + rcx]
+    cmp al, byte ptr [rdi + rcx]
+    jne 8f
+    test al, al
+    jz 5f
+    inc ecx
+    jmp 4b
+5:
+    inc edx
+    jmp 3b
+8:
+    mov eax, 1
+    pop rsi
+    pop rdi
+    pop rbx
+    ret
+9:
+    xor eax, eax
+    pop rsi
+    pop rdi
     pop rbx
     ret
 
@@ -280,7 +410,7 @@ uefi_print_ascii:
     ret
 
 // ---------------------------------------------------------------------------
-// uefi_ascii_to_utf16_path(rcx = ASCII path, rdx = dst u16 buf, r8 = max_u16_chars) -> rax = char_count (excl NUL)
+// uefi_ascii_to_utf16_path(rcx = ASCII path, rdx = dst u16 buf, r8 = max_u16_chars) -> rax = char_count (excl NUL) or -1 on overflow
 // Converts '/' to '\' and NUL-terminates.
 // ---------------------------------------------------------------------------
 .p2align 4
@@ -290,17 +420,20 @@ uefi_ascii_to_utf16_path:
     movzx r9d, byte ptr [rcx + rax]
     test r9b, r9b
     jz 3f
+    cmp rax, r8
+    jae 9f
     cmp r9b, '/'
     jne 2f
     mov r9b, 0x5c                     // backslash
 2:
-    cmp rax, r8
-    jae 3f
     mov word ptr [rdx + rax * 2], r9w
     inc rax
     jmp 1b
 3:
     mov word ptr [rdx + rax * 2], 0
+    ret
+9:
+    mov rax, -1
     ret
 
 // ---------------------------------------------------------------------------
@@ -322,7 +455,11 @@ uefi_open_file:
     lea rdx, [rip + g_utf16_path_buf]
     mov r8d, 255
     call uefi_ascii_to_utf16_path
-
+    test rax, rax
+    jns 10f
+    mov rax, 0x8000000000000005       // EFI_BAD_BUFFER_SIZE
+    jmp 99f
+10:
     // g_root->Open(g_root, &handle, path_utf16, EFI_FILE_MODE_READ(1), 0)
     mov rcx, qword ptr [rip + g_root]
     lea rdx, [rsp + 40]               // &tmp_handle
@@ -727,6 +864,8 @@ uefi_build_kernel_dp:
     jne 2f
     cmp cl, 0xff
     je 3f
+    cmp cl, 0x01
+    je 90f                            // reject multi-instance DevicePath
 2:
     movzx edx, word ptr [rsi + rbx + 2]
     cmp edx, 4
@@ -750,7 +889,9 @@ uefi_build_kernel_dp:
     mov rcx, r12
     mov rdx, rdi
     mov r8d, 250
-    call uefi_ascii_to_utf16_path     // rax = utf16 chars excl NUL
+    call uefi_ascii_to_utf16_path     // rax = utf16 chars excl NUL or -1 on overflow
+    test rax, rax
+    js 90f
     inc rax                           // include NUL
     shl rax, 1                        // bytes
     lea rcx, [rax + 4]                // node length
@@ -830,6 +971,19 @@ uefi_start_kernel_cb:
     // Best-effort UnloadImage if kernel returned
     mov rcx, r14
     call qword ptr [r12 + 0xe0]       // UnloadImage
+    test rax, rax
+    jz 70f
+    // If firmware still holds the image (status != EFI_INVALID_PARAMETER),
+    // clear LoadOptions so it never retains a dangling pointer.
+    mov rcx, 0x8000000000000002       // EFI_INVALID_PARAMETER
+    cmp rax, rcx
+    je 70f
+    mov rcx, qword ptr [rsp + 64]
+    test rcx, rcx
+    jz 70f
+    mov dword ptr [rcx + 0x30], 0     // LoadOptionsSize = 0
+    mov qword ptr [rcx + 0x38], 0     // LoadOptions = NULL
+70:
     mov rax, rbx
     jmp 99f
 
@@ -1191,7 +1345,8 @@ uefi_s_fallback:    .asciz "Trying previous generation once\r\n"
 uefi_s_booting:     .asciz "Booting "
 uefi_s_default_tag: .asciz " (default)"
 uefi_s_menu_keys:   .ascii "123456789abcdefg"
-uefi_s_err:         .asciz "rushb: boot failed\r\n"
+uefi_s_err_prefix:  .asciz "rushb: boot failed (0x"
+uefi_s_hex_digits:  .ascii "0123456789ABCDEF"
 
 // ---------------------------------------------------------------------------
 // Zero-initialized runtime state (.bss)

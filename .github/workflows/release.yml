@@ -1,4 +1,4 @@
-name: Release preview
+name: Release
 
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
     uses: ./.github/workflows/check.yml
     with:
       release_tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-  draft:
+  publish:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -33,15 +33,25 @@ jobs:
         with:
           name: release-package
           path: dist
-      - name: Create development prerelease draft
+      - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-        run: >-
-          gh release create "$RELEASE_TAG"
-          --repo "$GITHUB_REPOSITORY" --verify-tag
-          --draft --prerelease
-          --title "$RELEASE_TAG (development preview)"
-          --notes-file dist/RELEASE-NOTES.md
-          dist/rustaller-x86_64-linux-musl
-          dist/SHA256SUMS dist/LICENSE dist/build-info.json
+        run: |
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --prerelease \
+              --title "$RELEASE_TAG (prerelease)" \
+              --notes-file dist/RELEASE-NOTES.md \
+              dist/rustaller-x86_64-linux-musl \
+              dist/SHA256SUMS dist/LICENSE dist/build-info.json
+          else
+            gh release create "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --latest \
+              --title "$RELEASE_TAG" \
+              --notes-file dist/RELEASE-NOTES.md \
+              dist/rustaller-x86_64-linux-musl \
+              dist/SHA256SUMS dist/LICENSE dist/build-info.json
+          fi

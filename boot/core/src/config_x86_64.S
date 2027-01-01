@@ -404,6 +404,323 @@ cfg_valid_path:
     xor eax, eax
     ret
 
+// Internal helper: ASCII case-insensitive equality for two NUL-terminated strings (rdi, rsi).
+// Returns eax = 1 if equal, 0 otherwise.
+.p2align 4
+cfg_cstr_ieq:
+    xor ecx, ecx
+1:
+    movzx eax, byte ptr [rdi + rcx]
+    movzx edx, byte ptr [rsi + rcx]
+    cmp eax, 'A'
+    jb 2f
+    cmp eax, 'Z'
+    ja 2f
+    or eax, 0x20
+2:
+    cmp edx, 'A'
+    jb 3f
+    cmp edx, 'Z'
+    ja 3f
+    or edx, 0x20
+3:
+    cmp eax, edx
+    jne 5f
+    test eax, eax
+    jz 4f
+    inc rcx
+    jmp 1b
+4:
+    mov eax, 1
+    ret
+5:
+    xor eax, eax
+    ret
+
+// Internal helper: compare console device names (prefix before ',' or NUL) of rdi and rsi.
+// Returns eax = 1 if equal, 0 otherwise.
+.p2align 4
+cfg_console_dev_eq:
+    xor ecx, ecx
+1:
+    movzx eax, byte ptr [rdi + rcx]
+    movzx edx, byte ptr [rsi + rcx]
+    cmp eax, ','
+    jne 2f
+    xor eax, eax
+2:
+    cmp edx, ','
+    jne 3f
+    xor edx, edx
+3:
+    cmp eax, edx
+    jne 5f
+    test eax, eax
+    jz 4f
+    inc rcx
+    jmp 1b
+4:
+    mov eax, 1
+    ret
+5:
+    xor eax, eax
+    ret
+
+// Internal helper: check NUL-terminated cmdline string in rdi.
+// Splits on ASCII whitespace (' ', 0x09), extracts key before '=', trims surrounding '"',
+// and checks for managed kernel arguments (root, rootfstype, rootflags, ro, rw, console, initrd).
+// Returns:
+//   eax = 0 : non-empty and no managed arguments
+//   eax = 1 : empty or whitespace-only
+//   eax = 2 : contains a managed kernel argument
+.p2align 4
+cfg_check_cmdline:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    xor ebx, ebx                  // saw_token = 0
+1:
+    mov al, byte ptr [r12]
+    test al, al
+    jz 8f
+    cmp al, ' '
+    je 2f
+    cmp al, 0x09
+    jne 3f
+2:
+    inc r12
+    jmp 1b
+3:
+    // Start of token
+    mov ebx, 1
+    mov r13, r12                  // token start
+4:
+    mov al, byte ptr [r12]
+    test al, al
+    jz 5f
+    cmp al, ' '
+    je 5f
+    cmp al, 0x09
+    je 5f
+    inc r12
+    jmp 4b
+5:
+    // Token is [r13, r12). Find first '=' within token -> r14 = key_end.
+    mov r14, r13
+6:
+    cmp r14, r12
+    jae 7f
+    cmp byte ptr [r14], '='
+    je 7f
+    inc r14
+    jmp 6b
+7:
+    // Key is [r13, r14). Trim leading and trailing '"' (0x22).
+71:
+    cmp r13, r14
+    jae 72f
+    cmp byte ptr [r13], 0x22
+    jne 72f
+    inc r13
+    jmp 71b
+72:
+    cmp r13, r14
+    jae 73f
+    cmp byte ptr [r14 - 1], 0x22
+    jne 73f
+    dec r14
+    jmp 72b
+73:
+    mov rdi, r13
+    mov rsi, r14
+    sub rsi, r13
+    lea rdx, [rip + cfg_s_root]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_rootfstype]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_rootflags]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_ro]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_rw]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_console]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    lea rdx, [rip + cfg_s_initrd]
+    call cfg_streq
+    test eax, eax
+    jnz 9f
+    jmp 1b
+8:
+    mov eax, 1
+    test ebx, ebx
+    jz 81f
+    xor eax, eax
+81:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+9:
+    mov eax, 2
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+// Internal helper: validate entry.version (NUL-terminated in rdi).
+// Rules: 1..=128 chars, all in [A-Za-z0-9_.+-]. Returns eax = 1 ok, 0 err.
+.p2align 4
+cfg_valid_version:
+    xor ecx, ecx
+1:
+    movzx eax, byte ptr [rdi + rcx]
+    test eax, eax
+    jz 6f
+    cmp rcx, 128
+    jae 9f
+    cmp eax, '0'
+    jb 2f
+    cmp eax, '9'
+    jbe 5f
+    cmp eax, 'A'
+    jb 2f
+    cmp eax, 'Z'
+    jbe 5f
+    cmp eax, 'a'
+    jb 2f
+    cmp eax, 'z'
+    jbe 5f
+2:
+    cmp eax, '_'
+    je 5f
+    cmp eax, '.'
+    je 5f
+    cmp eax, '+'
+    je 5f
+    cmp eax, '-'
+    jne 9f
+5:
+    inc rcx
+    jmp 1b
+6:
+    test rcx, rcx
+    jz 9f
+    mov eax, 1
+    ret
+9:
+    xor eax, eax
+    ret
+
+// Internal helper: validate rootflags (NUL-terminated in rdi).
+// Rules: len <= 256, all chars in [A-Za-z0-9,=_:@./+-]. Returns eax = 1 ok, 0 err.
+.p2align 4
+cfg_valid_rootflags:
+    xor ecx, ecx
+1:
+    movzx eax, byte ptr [rdi + rcx]
+    test eax, eax
+    jz 6f
+    cmp rcx, 256
+    jae 9f
+    cmp eax, '0'
+    jb 2f
+    cmp eax, '9'
+    jbe 5f
+    cmp eax, 'A'
+    jb 2f
+    cmp eax, 'Z'
+    jbe 5f
+    cmp eax, 'a'
+    jb 2f
+    cmp eax, 'z'
+    jbe 5f
+2:
+    cmp eax, ','
+    je 5f
+    cmp eax, '='
+    je 5f
+    cmp eax, '_'
+    je 5f
+    cmp eax, ':'
+    je 5f
+    cmp eax, '@'
+    je 5f
+    cmp eax, '.'
+    je 5f
+    cmp eax, '/'
+    je 5f
+    cmp eax, '+'
+    je 5f
+    cmp eax, '-'
+    jne 9f
+5:
+    inc rcx
+    jmp 1b
+6:
+    mov eax, 1
+    ret
+9:
+    xor eax, eax
+    ret
+
+// Internal helper: validate console entry (NUL-terminated in rdi).
+// Rules: device (before first ',') non-empty, len <= 64, chars in [A-Za-z0-9,].
+// Returns eax = 1 ok, 0 err.
+.p2align 4
+cfg_valid_console:
+    movzx eax, byte ptr [rdi]
+    test eax, eax
+    jz 9f
+    cmp eax, ','
+    je 9f
+    xor ecx, ecx
+1:
+    movzx eax, byte ptr [rdi + rcx]
+    test eax, eax
+    jz 6f
+    cmp rcx, 64
+    jae 9f
+    cmp eax, ','
+    je 5f
+    cmp eax, '0'
+    jb 9f
+    cmp eax, '9'
+    jbe 5f
+    cmp eax, 'A'
+    jb 9f
+    cmp eax, 'Z'
+    jbe 5f
+    cmp eax, 'a'
+    jb 9f
+    cmp eax, 'z'
+    ja 9f
+5:
+    inc rcx
+    jmp 1b
+6:
+    mov eax, 1
+    ret
+9:
+    xor eax, eax
+    ret
+
 // u32 rushb_parse_config(const u8 *text, usize len, RawBootConfig *out)
 //   rdi = text, rsi = len, rdx = out
 // Returns 0 on success, non-zero error code on failure.
@@ -416,8 +733,17 @@ rushb_parse_config:
     push r13
     push r14
     push r15
-    sub rsp, 24
-    // Stack alignment: 6 pushes (48) + 8 ret + 24 = 80 (16-byte aligned!)
+    sub rsp, 152
+    // Stack alignment: 6 pushes (48) + 8 ret + 152 = 208 (16-byte aligned!)
+    // Local stack slots:
+    //   [rsp + 0]       : scratch ptr (8B)
+    //   [rsp + 8]       : scratch len (8B)
+    //   [rsp + 16]      : seen_sections bitmask (bit0=boot, bit1=linux)
+    //   [rsp + 20]      : seen_top_keys bitmask (0=schema, 1=default, 2=timeout, 3=serial, 4=baudrate)
+    //   [rsp + 24]      : seen_boot_keys bitmask (1=default, 2=timeout, 3=serial, 4=baudrate)
+    //   [rsp + 28]      : seen_linux_keys bitmask (0=root, 1=rootfstype, 2=rootflags, 3=mode, 4=consoles, 5=cmdline, 6=override)
+    //   [rsp + 32]      : seen_entry_keys bitmask (0=version, 1=kernel, 2=initrds, 3=cmdline)
+    //   [rsp + 48..136] : scratch string buffer (88B)
 
     cmp rsi, 32768
     ja 91f
@@ -427,6 +753,12 @@ rushb_parse_config:
     mov r14, rdx                  // r14 = out
     xor r15d, r15d                // r15 = cur_entry (NULL)
     xor ebx, ebx                  // ebx = section (0=TOP, 1=BOOT, 2=LINUX, 3=ENTRY)
+
+    mov dword ptr [rsp + 16], 0
+    mov dword ptr [rsp + 20], 0
+    mov dword ptr [rsp + 24], 0
+    mov dword ptr [rsp + 28], 0
+    mov dword ptr [rsp + 32], 0
 
     // Zero out entire RawBootConfig (0x12000 bytes = 0x2400 qwords)
     mov rdi, r14
@@ -475,6 +807,32 @@ rushb_parse_config:
     mov rsi, r12
     sub rsi, rdi                  // rsi = section len
     inc r12                       // consume ']'
+    // Trim leading horizontal whitespace from section header
+121:
+    test rsi, rsi
+    jz 92f
+    mov al, byte ptr [rdi]
+    cmp al, ' '
+    je 122f
+    cmp al, 0x09
+    jne 123f
+122:
+    inc rdi
+    dec rsi
+    jmp 121b
+    // Trim trailing horizontal whitespace from section header
+123:
+    test rsi, rsi
+    jz 92f
+    mov al, byte ptr [rdi + rsi - 1]
+    cmp al, ' '
+    je 124f
+    cmp al, 0x09
+    jne 125f
+124:
+    dec rsi
+    jmp 123b
+125:
     mov qword ptr [rsp + 0], rdi
     mov qword ptr [rsp + 8], rsi
     call cfg_skip_eol
@@ -488,6 +846,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 13f
+    test dword ptr [rsp + 16], 1
+    jnz 92f                       // duplicate [boot]
+    or dword ptr [rsp + 16], 1
     mov ebx, 1
     xor r15d, r15d
     jmp 10b
@@ -498,6 +859,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 14f
+    test dword ptr [rsp + 16], 2
+    jnz 92f                       // duplicate [linux]
+    or dword ptr [rsp + 16], 2
     mov ebx, 2
     xor r15d, r15d
     jmp 10b
@@ -596,6 +960,7 @@ rushb_parse_config:
     jz 192f
     mov dword ptr [r14 + 0x0068], ebp
 192:
+    mov dword ptr [rsp + 32], 0   // reset seen_entry_keys
     mov ebx, 3
     jmp 10b
 
@@ -644,17 +1009,24 @@ rushb_parse_config:
     mov rdi, qword ptr [rsp + 0]
     mov rsi, qword ptr [rsp + 8]
 
+    cmp ebx, 1
+    je 37f                        // [boot]
     cmp ebx, 2
     je 40f                        // [linux]
     cmp ebx, 3
     je 50f                        // [entries.<name>]
 
-    // --- TOP (0) / [boot] (1) keys ---
+    // --- TOP (0) keys ---
     lea rdx, [rip + cfg_s_schema_version]
     call cfg_streq
     test eax, eax
     jz 33f
+    test dword ptr [rsp + 20], 1
+    jnz 92f
+    or dword ptr [rsp + 20], 1
     call cfg_parse_uint
+    test rax, rax
+    js 92f
     cmp rax, 1
     jne 93f
     jmp 60f
@@ -664,6 +1036,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 34f
+    test dword ptr [rsp + 20], 2
+    jnz 92f
+    or dword ptr [rsp + 20], 2
     lea rdi, [r14 + 0x0000]
     mov rsi, 80
     call cfg_parse_string
@@ -675,13 +1050,13 @@ rushb_parse_config:
     lea rdx, [rip + cfg_s_timeout]
     call cfg_streq
     test eax, eax
-    jnz 341f
-    lea rdx, [rip + cfg_s_timeout_seconds]
-    call cfg_streq
-    test eax, eax
     jz 35f
-341:
+    test dword ptr [rsp + 20], 4
+    jnz 92f
+    or dword ptr [rsp + 20], 4
     call cfg_parse_uint
+    test rax, rax
+    js 92f
     cmp rax, 60
     ja 94f
     mov dword ptr [r14 + 0x0054], eax
@@ -692,6 +1067,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 36f
+    test dword ptr [rsp + 20], 8
+    jnz 92f
+    or dword ptr [rsp + 20], 8
     // Parse "true" or "false"
     mov rax, r13
     sub rax, r12
@@ -717,13 +1095,13 @@ rushb_parse_config:
     lea rdx, [rip + cfg_s_baudrate]
     call cfg_streq
     test eax, eax
-    jnz 361f
-    lea rdx, [rip + cfg_s_serial_baudrate]
-    call cfg_streq
-    test eax, eax
     jz 92f
-361:
+    test dword ptr [rsp + 20], 16
+    jnz 92f
+    or dword ptr [rsp + 20], 16
     call cfg_parse_uint
+    test rax, rax
+    js 92f
     cmp rax, 9600
     je 362f
     cmp rax, 19200
@@ -738,12 +1116,122 @@ rushb_parse_config:
     mov dword ptr [r14 + 0x005C], eax
     jmp 60f
 
+    // --- [boot] (1) keys (top-level takes precedence if also specified) ---
+37:
+    lea rdx, [rip + cfg_s_default]
+    call cfg_streq
+    test eax, eax
+    jz 38f
+    test dword ptr [rsp + 24], 2
+    jnz 92f
+    or dword ptr [rsp + 24], 2
+    lea rdi, [r14 + 0x0000]
+    test dword ptr [rsp + 20], 2
+    jz 371f
+    lea rdi, [rsp + 48]           // discard into scratch if top-level already set
+371:
+    mov rsi, 80
+    call cfg_parse_string
+    test eax, eax
+    jnz 92f
+    jmp 60f
+
+38:
+    lea rdx, [rip + cfg_s_timeout]
+    call cfg_streq
+    test eax, eax
+    jnz 381f
+    lea rdx, [rip + cfg_s_timeout_seconds]
+    call cfg_streq
+    test eax, eax
+    jz 39f
+381:
+    test dword ptr [rsp + 24], 4
+    jnz 92f
+    or dword ptr [rsp + 24], 4
+    call cfg_parse_uint
+    test rax, rax
+    js 92f
+    test dword ptr [rsp + 20], 4
+    jnz 60f                       // top-level takes precedence
+    cmp rax, 60
+    ja 94f
+    mov dword ptr [r14 + 0x0054], eax
+    jmp 60f
+
+39:
+    lea rdx, [rip + cfg_s_serial]
+    call cfg_streq
+    test eax, eax
+    jz 395f
+    test dword ptr [rsp + 24], 8
+    jnz 92f
+    or dword ptr [rsp + 24], 8
+    mov rax, r13
+    sub rax, r12
+    cmp rax, 4
+    jb 92f
+    cmp dword ptr [r12], 0x65757274 // "true"
+    jne 391f
+    add r12, 4
+    test dword ptr [rsp + 20], 8
+    jnz 60f
+    mov dword ptr [r14 + 0x0058], 1
+    jmp 60f
+391:
+    cmp rax, 5
+    jb 92f
+    cmp dword ptr [r12], 0x736c6166 // "fals"
+    jne 92f
+    cmp byte ptr [r12 + 4], 'e'
+    jne 92f
+    add r12, 5
+    test dword ptr [rsp + 20], 8
+    jnz 60f
+    mov dword ptr [r14 + 0x0058], 0
+    jmp 60f
+
+395:
+    lea rdx, [rip + cfg_s_baudrate]
+    call cfg_streq
+    test eax, eax
+    jnz 396f
+    lea rdx, [rip + cfg_s_serial_baudrate]
+    call cfg_streq
+    test eax, eax
+    jz 92f
+396:
+    test dword ptr [rsp + 24], 16
+    jnz 92f
+    or dword ptr [rsp + 24], 16
+    call cfg_parse_uint
+    test rax, rax
+    js 92f
+    test dword ptr [rsp + 20], 16
+    jnz 60f                       // top-level takes precedence
+    cmp rax, 9600
+    je 397f
+    cmp rax, 19200
+    je 397f
+    cmp rax, 38400
+    je 397f
+    cmp rax, 57600
+    je 397f
+    cmp rax, 115200
+    jne 94f
+397:
+    mov dword ptr [r14 + 0x005C], eax
+    jmp 60f
+
     // --- [linux] keys ---
 40:
     lea rdx, [rip + cfg_s_root]
     call cfg_streq
     test eax, eax
     jz 41f
+    test dword ptr [rsp + 28], 1
+    jnz 92f
+    or dword ptr [rsp + 28], 1
     lea rdi, [r14 + 0x0080]
     mov rsi, 79
     call cfg_parse_string
@@ -756,6 +1244,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 42f
+    test dword ptr [rsp + 28], 2
+    jnz 92f
+    or dword ptr [rsp + 28], 2
     lea rdi, [r14 + 0x00D0]
     mov rsi, 15
     call cfg_parse_string
@@ -768,6 +1259,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 43f
+    test dword ptr [rsp + 28], 4
+    jnz 92f
+    or dword ptr [rsp + 28], 4
     lea rdi, [r14 + 0x00E8]
     mov rsi, 256
     call cfg_parse_string
@@ -781,6 +1275,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 44f
+    test dword ptr [rsp + 28], 8
+    jnz 92f
+    or dword ptr [rsp + 28], 8
     lea rdi, [r14 + 0x00E0]
     mov rsi, 7
     call cfg_parse_string
@@ -793,6 +1290,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 45f
+    test dword ptr [rsp + 28], 16
+    jnz 92f
+    or dword ptr [rsp + 28], 16
     lea rdi, [r14 + 0x01F0]
     mov rsi, 68
     mov edx, 4
@@ -814,6 +1314,9 @@ rushb_parse_config:
     test eax, eax
     jz 46f
 451:
+    test dword ptr [rsp + 28], 32
+    jnz 92f
+    or dword ptr [rsp + 28], 32
     lea rdi, [r14 + 0x0300]
     mov rsi, 2047
     call cfg_parse_string
@@ -826,6 +1329,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 92f
+    test dword ptr [rsp + 28], 64
+    jnz 92f
+    or dword ptr [rsp + 28], 64
     lea rdi, [r14 + 0x0B00]
     mov rsi, 2047
     call cfg_parse_string
@@ -842,11 +1348,18 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 51f
+    test dword ptr [rsp + 32], 1
+    jnz 92f
+    or dword ptr [rsp + 32], 1
     lea rdi, [r15 + 0x054]
     mov rsi, 128
     call cfg_parse_string
     test eax, eax
     jnz 92f
+    lea rdi, [r15 + 0x054]
+    call cfg_valid_version
+    test eax, eax
+    jz 96f
     jmp 60f
 
 51:
@@ -854,6 +1367,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 52f
+    test dword ptr [rsp + 32], 2
+    jnz 92f
+    or dword ptr [rsp + 32], 2
     lea rdi, [r15 + 0x0D8]
     mov rsi, 240
     call cfg_parse_string
@@ -866,6 +1382,9 @@ rushb_parse_config:
     call cfg_streq
     test eax, eax
     jz 53f
+    test dword ptr [rsp + 32], 4
+    jnz 92f
+    or dword ptr [rsp + 32], 4
     lea rdi, [r15 + 0x1D0]
     mov rsi, 244
     mov edx, 3
@@ -886,11 +1405,18 @@ rushb_parse_config:
     test eax, eax
     jz 92f
 531:
+    test dword ptr [rsp + 32], 8
+    jnz 92f
+    or dword ptr [rsp + 32], 8
     lea rdi, [r15 + 0x4AC]
     mov rsi, 2047
     call cfg_parse_string
     test eax, eax
     jnz 92f
+    lea rdi, [r15 + 0x4AC]
+    call cfg_check_cmdline
+    test eax, eax
+    jnz 95f                       // reject blank or managed args in entry cmdline
 
 60:
     call cfg_skip_eol
@@ -934,16 +1460,65 @@ rushb_parse_config:
     call cfg_strcpy
 
 72:
+    // Validate rootflags charset
+    lea rdi, [r14 + 0x00E8]
+    call cfg_valid_rootflags
+    test eax, eax
+    jz 95f
+
     // Validate mode: "rw" | "ro"
     lea rdi, [r14 + 0x00E0]
     lea rsi, [rip + cfg_s_rw]
     call cfg_cstreq
     test eax, eax
-    jnz 73f
+    jnz 725f
     lea rsi, [rip + cfg_s_ro]
     call cfg_cstreq
     test eax, eax
     jz 95f
+
+725:
+    // Validate consoles: charset, non-empty device, no duplicate device names
+    xor ebp, ebp
+726:
+    cmp ebp, dword ptr [r14 + 0x0070]
+    jae 728f
+    imul rax, rbp, 68
+    lea rbx, [r14 + 0x01F0 + rax]
+    mov rdi, rbx
+    call cfg_valid_console
+    test eax, eax
+    jz 95f
+    xor r12d, r12d
+727:
+    cmp r12d, ebp
+    jae 7271f
+    imul rax, r12, 68
+    lea rdi, [r14 + 0x01F0 + rax]
+    mov rsi, rbx
+    call cfg_console_dev_eq
+    test eax, eax
+    jnz 95f                       // repeated console device
+    inc r12d
+    jmp 727b
+7271:
+    inc ebp
+    jmp 726b
+
+728:
+    // Validate cmdline_override (if present: non-blank) or [linux] cmdline (no managed args)
+    cmp dword ptr [r14 + 0x0078], 0
+    je 729f
+    lea rdi, [r14 + 0x0B00]
+    call cfg_check_cmdline
+    cmp eax, 1
+    je 95f                        // blank cmdline_override rejected
+    jmp 73f
+729:
+    lea rdi, [r14 + 0x0300]
+    call cfg_check_cmdline
+    cmp eax, 2
+    je 95f                        // managed arg in [linux] cmdline rejected
 
 73:
     // Validate root starts with "UUID=" and has hex/- chars
@@ -984,7 +1559,7 @@ rushb_parse_config:
     test edx, edx
     jz 95f
 
-    // Validate entries: count 1..=16, must have "current" and default_name, valid paths
+    // Validate entries: count 1..=16, must have "current" and default_name, valid unique paths
     mov ecx, dword ptr [r14 + 0x0060]
     test ecx, ecx
     jz 96f
@@ -1019,7 +1594,7 @@ rushb_parse_config:
     call cfg_valid_path
     test eax, eax
     jz 96f
-    // Validate initrd_count in 1..=3 and each initrd path
+    // Validate initrd_count in 1..=3, each initrd path valid, distinct from kernel & prior initrds
     mov ecx, dword ptr [rbx + 0x1CC]
     test ecx, ecx
     jz 96f
@@ -1031,12 +1606,44 @@ rushb_parse_config:
     jae 751f
     imul rax, r15, 244
     lea rdi, [rbx + 0x1D0 + rax]
+    mov qword ptr [rsp + 0], rdi
     call cfg_valid_path
     test eax, eax
     jz 96f
+    // Reject initrd == kernel (ASCII case-insensitive)
+    mov rdi, qword ptr [rsp + 0]
+    lea rsi, [rbx + 0x0D8]
+    call cfg_cstr_ieq
+    test eax, eax
+    jnz 96f
+    // Reject duplicate initrds[0..r15d] (ASCII case-insensitive)
+    xor edx, edx
+750:
+    cmp edx, r15d
+    jae 7501f
+    imul rax, rdx, 244
+    lea rsi, [rbx + 0x1D0 + rax]
+    mov rdi, qword ptr [rsp + 0]
+    mov dword ptr [rsp + 8], edx
+    call cfg_cstr_ieq
+    mov edx, dword ptr [rsp + 8]
+    test eax, eax
+    jnz 96f
+    inc edx
+    jmp 750b
+7501:
     inc r15d
     jmp 75b
 751:
+    // Dry-run assembled cmdline length check (<= 2047 bytes) for this entry
+    mov rdi, r14
+    mov esi, ebp
+    xor edx, edx                  // NULL out_buf = length check only
+    mov ecx, 2048
+    call rushb_build_cmdline
+    test rax, rax
+    js 95f
+
     inc ebp
     jmp 74b
 
@@ -1053,20 +1660,20 @@ rushb_parse_config:
 
 91: mov eax, 1                    // oversize (> 32 KiB)
     jmp 99f
-92: mov eax, 2                    // syntax / unknown field
+92: mov eax, 2                    // syntax / unknown or duplicate field
     jmp 99f
 93: mov eax, 3                    // unsupported schema_version
     jmp 99f
 94: mov eax, 4                    // invalid timeout / baudrate
     jmp 99f
-95: mov eax, 5                    // invalid root / rootfstype / mode
+95: mov eax, 5                    // invalid root / rootfstype / rootflags / mode / consoles / cmdline
     jmp 99f
-96: mov eax, 6                    // invalid entries / paths
+96: mov eax, 6                    // invalid entries / version / paths
     jmp 99f
 97: mov eax, 7                    // default entry absent
 
 99:
-    add rsp, 24
+    add rsp, 152
     pop r15
     pop r14
     pop r13
@@ -1075,7 +1682,7 @@ rushb_parse_config:
     pop rbp
     ret
 
-// Internal helper: append NUL-terminated ASCII string rdi to buffer (r12 = dst, r13 = cur_len, r14 = max_len).
+// Internal helper: append NUL-terminated ASCII string rdi to buffer (r12 = dst or NULL, r13 = cur_len, r14 = max_len).
 // Returns eax = 0 ok, 1 overflow.
 .p2align 4
 cmd_append:
@@ -1086,7 +1693,10 @@ cmd_append:
     jz 8f
     cmp r13, r14
     jae 9f
+    test r12, r12
+    jz 2f
     mov byte ptr [r12 + r13], al
+2:
     inc r13
     inc rcx
     jmp 1b
@@ -1098,7 +1708,7 @@ cmd_append:
     ret
 
 // Internal helper: append trimmed non-empty NUL-terminated string rdi with a leading space.
-// Returns eax = 0 ok, 1 overflow.
+// r12 may be NULL for length-only dry run. Returns eax = 0 ok, 1 overflow.
 .p2align 4
 cmd_append_trimmed:
     // Trim leading spaces/tabs
@@ -1137,6 +1747,8 @@ cmd_append_trimmed:
     lea rax, [r13 + rcx + 1]
     cmp rax, r14
     ja 9f
+    test r12, r12
+    jz 71f
     mov byte ptr [r12 + r13], ' '
     inc r13
     xor edx, edx
@@ -1148,6 +1760,8 @@ cmd_append_trimmed:
     inc r13
     inc rdx
     jmp 7b
+71:
+    mov r13, rax
 8:
     xor eax, eax
     ret
@@ -1156,7 +1770,7 @@ cmd_append_trimmed:
     ret
 
 // i64 rushb_build_cmdline(const RawBootConfig *cfg, u32 entry_idx, u8 *out_buf, usize out_cap)
-//   rdi = cfg, esi = entry_idx, rdx = out_buf, rcx = out_cap
+//   rdi = cfg, esi = entry_idx, rdx = out_buf (may be NULL for length check), rcx = out_cap
 // Returns length (>= 0, <= 2047) on success, -1 on error/overflow.
 .p2align 4
 .globl rushb_build_cmdline
@@ -1176,7 +1790,7 @@ rushb_build_cmdline:
     mov eax, esi
     shl rax, 12
     lea r15, [rbx + 0x2000 + rax] // r15 = &entries[entry_idx]
-    mov r12, rdx                  // r12 = out_buf
+    mov r12, rdx                  // r12 = out_buf (or NULL)
     xor r13d, r13d                // r13 = cur_len = 0
 
     // max_len = min(2047, out_cap - 1)
@@ -1269,7 +1883,10 @@ rushb_build_cmdline:
     test eax, eax
     jnz 90f
 
+    test r12, r12
+    jz 31f
     mov byte ptr [r12 + r13], 0
+31:
     mov rax, r13
     pop r15
     pop r14
@@ -1305,6 +1922,8 @@ cfg_s_rootfstype:      .asciz "rootfstype"
 cfg_s_rootflags:       .asciz "rootflags"
 cfg_s_mode:            .asciz "mode"
 cfg_s_consoles:        .asciz "consoles"
+cfg_s_console:         .asciz "console"
+cfg_s_initrd:          .asciz "initrd"
 cfg_s_cmdline:         .asciz "cmdline"
 cfg_s_extra_cmdline:   .asciz "extra_cmdline"
 cfg_s_cmdline_override:.asciz "cmdline_override"

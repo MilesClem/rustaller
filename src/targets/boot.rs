@@ -499,8 +499,8 @@ fn refresh_inner(runner: &mut impl CommandRunner, root: &Path, installing: bool)
     }
     let mut family = selected_family(root, active_toml.map(String::as_str))?;
     cleanup_temporaries(&boot)?;
-    if boot.join("rustaller").is_dir() {
-        cleanup_temporaries(&boot.join("rustaller"))?;
+    if boot.join("rushb").is_dir() {
+        cleanup_temporaries(&boot.join("rushb"))?;
     }
     let mut pairs = Vec::new();
     let mut unavailable = Vec::new();

@@ -374,7 +374,7 @@ archive as provenance. Rustaller configures the applicable repositories and
 requires native database and package authentication. It requires runtime
 acceptance like the other distribution bootstrap paths.
 
-### Bundles and preview releases
+### Bundles and releases
 
 `bundle` builds the worker with `--no-default-features`, validates its static ELF
 and runtime marker, embeds those exact bytes in the host, then verifies the host.
@@ -385,7 +385,7 @@ The package also contains the internal `rustaller-worker`; VM acceptance uses it
 `host-inspect`, `host-install` and `host-reset` actions with private plan files.
 
 ```console
-cargo xtask dist --tag v0.1.0-preview.local --output artifacts/preview --allow-dirty
+cargo xtask dist --tag v0.1.0 --output artifacts/release
 ```
 
 `dist` requires a fresh output directory and a tag matching the Cargo version.
@@ -393,10 +393,11 @@ It rejects dirty source by default. `--allow-dirty` is for local review only and
 records dirty state. Packaging emits the TUI entry, internal worker, `SHA256SUMS`, `LICENSE`,
 `build-info.json` and `RELEASE-NOTES.md`; it never ships the reference baseline.
 Metadata records source revision, plan/runtime versions, static target, worker
-hash and `installer_complete: false`. The release workflow creates only a draft
-prerelease while full acceptance remains pending. It does not publish a stable
-installation guarantee. Checksum verification establishes matching bytes, not
-trust in an unauthenticated publisher.
+hash, `installer_complete: true`, and `prerelease` (derived from whether the SemVer
+tag contains a `-` suffix). The release workflow publishes clean SemVer tags (e.g.
+`v0.1.0`) directly as formal GitHub Releases (`--latest`) and hyphenated tags as
+`--prerelease`. Checksum verification establishes matching bytes, not trust in an
+unauthenticated publisher.
 
 `audit-sources` performs bounded read-only official metadata/HEAD requests. Keep
 TLS, proxy/CA and signature requirements. Discovery/reachability is distinct from

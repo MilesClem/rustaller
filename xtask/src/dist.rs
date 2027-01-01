@@ -94,8 +94,9 @@ pub fn package(
     if license.is_empty() {
         return Err("release LICENSE is empty".into());
     }
+    let is_prerelease = tag.contains('-');
     let info = format!(
-        "{{\n  \"schema_version\": 1,\n  \"tag\": \"{tag}\",\n  \"package_version\": \"{}\",\n  \"runtime_version\": \"{}\",\n  \"plan_schema_version\": {},\n  \"default_install_profile\": \"{}\",\n  \"target\": \"{}\",\n  \"installer_complete\": false,\n  \"tui\": {},\n  \"source_commit\": \"{}\",\n  \"source_dirty\": {},\n  \"host_bytes\": {},\n  \"worker_bytes\": {},\n  \"worker_sha256\": \"{}\",\n  \"boot_schema_version\": 1,\n  \"boot_artifact_sha256\": {{\n{boot_digests}\n  }}\n}}\n",
+        "{{\n  \"schema_version\": 1,\n  \"tag\": \"{tag}\",\n  \"package_version\": \"{}\",\n  \"runtime_version\": \"{}\",\n  \"plan_schema_version\": {},\n  \"default_install_profile\": \"{}\",\n  \"target\": \"{}\",\n  \"installer_complete\": true,\n  \"prerelease\": {is_prerelease},\n  \"tui\": {},\n  \"source_commit\": \"{}\",\n  \"source_dirty\": {},\n  \"host_bytes\": {},\n  \"worker_bytes\": {},\n  \"worker_sha256\": \"{}\",\n  \"boot_schema_version\": 1,\n  \"boot_artifact_sha256\": {{\n{boot_digests}\n  }}\n}}\n",
         rustaller::PACKAGE_VERSION,
         rustaller::RUNTIME_VERSION,
         rustaller::model::CURRENT_SCHEMA_VERSION,
@@ -121,24 +122,42 @@ pub fn package(
         .map(|filesystem| filesystem.as_str())
         .collect::<Vec<_>>()
         .join(", ");
+    let heading = if is_prerelease {
+        format!("# {tag} — prerelease")
+    } else {
+        format!("# {tag}")
+    };
     let notes = format!(
-        r#"# {tag} — development preview
+        r#"{heading}
 
-This build contains kexec handoff and disk-erasing installation actions. Full four-target BIOS/UEFI acceptance is pending. Use disposable test machines with console access.
+> **Warning:** Rustaller performs real kexec handoff and full-disk erasure. Always back up data and keep out-of-band console or VNC access available.
 
-- Linux x86_64 static musl TUI entry with matching internal worker embedded and also shipped separately for VM acceptance.
-- TUI enabled: {}.
-- Automatic installation runs through Alpine Live with these fixed target policies.
-{targets}- Minimal is the default footprint. Source PID 1 must be systemd or openrc-init. Use a verified Ethernet policy or explicit MAC-bound addressing.
+## Quick start (no compilation on VPS)
+
+```console
+wget https://github.com/MilesClem/rustaller/releases/download/{tag}/{ENTRY_NAME}
+wget https://github.com/MilesClem/rustaller/releases/download/{tag}/SHA256SUMS
+sha256sum --ignore-missing -c SHA256SUMS
+chmod +x {ENTRY_NAME}
+sudo ./{ENTRY_NAME}
+```
+
+## Highlights & converged boundaries
+
+- Static Linux `x86_64-unknown-linux-musl` single-file TUI binary (`{ENTRY_NAME}`) with the exact matching worker and `rushb` firmware artifacts embedded; TUI enabled: {}.
+- Supported targets installed via in-memory Alpine Live:
+{targets}- Root filesystems: {filesystems} (default XFS, Minimal footprint). Boot volume: FAT32 at `/boot`.
+- `rushb` bootloader:
+  - UEFI: 100% pure x86_64 assembly `EFI/BOOT/BOOTX64.EFI` (no NVRAM writes, Secure Boot must be disabled, 64-bit UEFI only).
+  - BIOS: 16-bit real mode MBR + zero-page-table flat 32-bit protected mode `stage2.bin` (requires 512-byte logical sectors and INT 13h EDD).
+  - Configuration: GRUB-like `/boot/rushb/config.toml` supporting `default`, `timeout`, `serial`, `baudrate`, `[linux] cmdline`/`cmdline_override`, `current`/`previous`/`rescue` entries, and `/boot/rushb/config.toml.previous` recovery.
+- Preflight runs read-only host and EFI compatibility probes; source PID 1 must be `systemd` or `openrc-init` with kexec enabled.
 - Installation and Live rescue default to `{}` with SSH public keys only. Choosing a different username disables direct root SSH and enables passwordless sudo for that account.
-- Run `rustaller` without arguments in an interactive terminal. The main menu includes installation, read-only host inspection, cancellation of installer preparation, and help.
-- System tools > Inspect this host is read-only. An installation requires exact identity-bound confirmation.
-- System tools > Cancel installer preparation cancels held preparation before handoff.
-- `rushb` uses FAT32 at `/boot`. New target roots support {filesystems}. See the testing documentation for firmware coverage.
+- Run `{ENTRY_NAME}` without arguments in an interactive terminal. **System tools > Inspect this host** is read-only; **System tools > Cancel installer preparation** cancels held preparation before handoff.
 - Source commit `{}`, uncommitted changes {}.
 - Runtime compatibility `{}`.
 
-Download `{ENTRY_NAME}` and verify it against `SHA256SUMS`. Source and the GPL-3.0 license are provided by this repository.
+Verify `{ENTRY_NAME}` against `SHA256SUMS` before running. Source and the GPL-3.0 license are provided by this repository.
 "#,
         artifacts.tui,
         rustaller::model::DEFAULT_ACCOUNT,
@@ -261,6 +280,7 @@ mod tests {
     }
     #[test]
     fn release_tag_is_bound_to_the_package_version_and_cannot_inject_paths() {
+        assert!(validate_tag("v0.1.0").is_ok());
         assert!(validate_tag("v0.1.0-preview.1").is_ok());
         for tag in [
             "../v0.1.0",
@@ -278,14 +298,7 @@ mod tests {
         let scratch = Scratch::new();
         let artifacts = artifacts(&scratch);
         let output = scratch.0.join("dist");
-        package(
-            &scratch.0,
-            &artifacts,
-            &output,
-            "v0.1.0-preview.1",
-            &source(),
-        )
-        .unwrap();
+        package(&scratch.0, &artifacts, &output, "v0.1.0", &source()).unwrap();
         assert_eq!(
             fs::read(output.join(ENTRY_NAME)).unwrap(),
             fs::read(artifacts.host).unwrap()
@@ -296,13 +309,18 @@ mod tests {
         );
         assert!(!output.join("upstream").exists());
         let metadata = fs::read_to_string(output.join("build-info.json")).unwrap();
-        assert!(metadata.contains("\"installer_complete\": false"));
+        assert!(metadata.contains("\"installer_complete\": true"));
+        assert!(metadata.contains("\"prerelease\": false"));
         assert!(metadata.contains("\"tui\": true"));
         assert!(metadata.contains("\"default_install_profile\": \"minimal\""));
         let notes = fs::read_to_string(output.join("RELEASE-NOTES.md")).unwrap();
+        assert!(notes.starts_with("# v0.1.0\n"));
+        assert!(
+            notes.contains("wget https://github.com/MilesClem/rustaller/releases/download/v0.1.0/")
+        );
         assert!(notes.contains("linux-cachyos-server"));
         assert!(notes.contains("SSH public keys"));
-        assert!(notes.contains("New target roots support xfs, ext4"));
+        assert!(notes.contains("Root filesystems: xfs, ext4"));
         let sums = fs::read_to_string(output.join("SHA256SUMS")).unwrap();
         assert_eq!(sums.lines().count(), 4);
         for line in sums.lines() {
@@ -318,6 +336,20 @@ mod tests {
                 & 0o777,
             0o755
         );
+
+        let pre_output = scratch.0.join("dist-pre");
+        package(
+            &scratch.0,
+            &self::artifacts(&scratch),
+            &pre_output,
+            "v0.1.0-rc.1",
+            &source(),
+        )
+        .unwrap();
+        let pre_metadata = fs::read_to_string(pre_output.join("build-info.json")).unwrap();
+        assert!(pre_metadata.contains("\"prerelease\": true"));
+        let pre_notes = fs::read_to_string(pre_output.join("RELEASE-NOTES.md")).unwrap();
+        assert!(pre_notes.starts_with("# v0.1.0-rc.1 — prerelease\n"));
     }
     #[test]
     fn tampered_host_and_existing_output_are_rejected_without_overwriting() {
