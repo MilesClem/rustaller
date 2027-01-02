@@ -11,6 +11,8 @@ const MIB: u64 = 1024 * 1024;
 // Keep enough headroom for the Live kernel and the existing recovery services
 // to keep running while a package transaction is active.
 const RECOVERY_RESERVE: u64 = 64 * MIB;
+const LOW_RAM_THRESHOLD: u64 = 768 * MIB;
+const LOW_RAM_RECOVERY_RESERVE: u64 = 48 * MIB;
 pub(crate) const SWAPFILE_FREE_RESERVE_MIB: u64 = 512;
 
 #[derive(Debug)]
@@ -128,9 +130,17 @@ pub(crate) fn meminfo_bytes(contents: &str, key: &str) -> Option<u64> {
 }
 
 pub(crate) fn kernel_visible_floor_mib(target: Target) -> u64 {
-    // A nominal-size guest can report less than its assignment in MemTotal
-    // because kernel and firmware reserved ranges never enter its page pool.
-    target.minimum_ram_mb().saturating_sub(68)
+    // A nominal-size guest reports less than its assignment in MemTotal:
+    // fixed kernel/firmware/E820 reservations (~96 MiB on Linux 7.x KVM) plus
+    // proportional struct-page/memmap overhead (~3% of nominal RAM).
+    // Yields 400 MiB for 512 MiB guests (matching upstream reinstall's Live
+    // floor), 896 MiB for 1024 MiB, and 1888 MiB for 2048 MiB, while
+    // MemAvailable still dynamically gates actual transaction headroom.
+    let nominal = target.minimum_ram_mb();
+    if nominal == 0 {
+        return 0;
+    }
+    nominal.saturating_sub(96 + nominal / 32)
 }
 
 pub fn validate_kexec_memory(
@@ -143,6 +153,29 @@ pub fn validate_kexec_memory(
         sum(&[kernel_size, initrd_size, RECOVERY_RESERVE])?,
         available,
         false,
+    )
+}
+
+fn live_recovery_reserve(total_bytes: u64) -> u64 {
+    if total_bytes < LOW_RAM_THRESHOLD {
+        LOW_RAM_RECOVERY_RESERVE
+    } else {
+        RECOVERY_RESERVE
+    }
+}
+
+fn debian_probe_budget(memory: MemorySnapshot) -> (u64, u64) {
+    // Measured Debian amd64 main debootstrap --print-debs workspace is ~55 MiB
+    // (~10 MiB compressed Packages.xz plus ~54 MiB unpacked Packages at peak).
+    // On 512 MiB Live guests OpenRC caps /run tmpfs at 20% (~86 MiB), so scale
+    // the probe workspace and resolver headroom by guest RAM while preserving
+    // recovery headroom.
+    let low_ram = memory.total_bytes < LOW_RAM_THRESHOLD;
+    let metadata_bytes = if low_ram { 72 * MIB } else { 96 * MIB };
+    let resolver_bytes = if low_ram { 24 * MIB } else { 32 * MIB };
+    (
+        metadata_bytes,
+        metadata_bytes + resolver_bytes + live_recovery_reserve(memory.total_bytes),
     )
 }
 
@@ -162,8 +195,10 @@ pub fn validate_live_memory(
         memory.total_bytes,
         false,
     )?;
+    let low_ram = memory.total_bytes < LOW_RAM_THRESHOLD;
     let transaction_mib = match target {
         Target::Alpine => 96,
+        Target::Debian if low_ram => 128,
         Target::Debian => 160,
         Target::Arch => 256,
         Target::Gentoo => 640,
@@ -176,7 +211,7 @@ pub fn validate_live_memory(
         "available Live RAM for package/extraction work and recovery",
         sum(&[
             mib(transaction_mib)?,
-            RECOVERY_RESERVE,
+            live_recovery_reserve(memory.total_bytes),
             pending_ram_file_bytes,
         ])?,
         memory.available_bytes,
@@ -188,20 +223,19 @@ pub(crate) fn validate_debian_probe_workspace<R: CommandRunner>(
     runner: &mut R,
     work: &Path,
 ) -> Result<(), ResourceError> {
-    // A single amd64 main Packages index and compressed input coexist
-    // briefly during authentication. Keep room for resolver work as well.
-    const METADATA_BYTES: u64 = 96 * MIB;
+    let memory = MemorySnapshot::read()?;
+    let (metadata_bytes, required_available) = debian_probe_budget(memory);
     require(
         "available Live RAM for the Debian repository probe and recovery",
-        METADATA_BYTES + 32 * MIB + RECOVERY_RESERVE,
-        MemorySnapshot::read()?.available_bytes,
+        required_available,
+        memory.available_bytes,
         true,
     )?;
     validate_live_workspace(
         runner,
         work,
         "Live workspace space for Debian repository metadata",
-        METADATA_BYTES,
+        metadata_bytes,
         true,
     )
 }
@@ -389,6 +423,66 @@ mod tests {
         ] {
             assert!(MemorySnapshot::parse(input).is_err(), "{input}");
         }
+    }
+
+    #[test]
+    fn kernel_visible_floor_scales_with_nominal_ram_for_linux_7_guests() {
+        assert_eq!(kernel_visible_floor_mib(Target::Reset), 0);
+        assert_eq!(kernel_visible_floor_mib(Target::Alpine), 400);
+        assert_eq!(kernel_visible_floor_mib(Target::Debian), 400);
+        assert_eq!(kernel_visible_floor_mib(Target::Arch), 896);
+        assert_eq!(kernel_visible_floor_mib(Target::Gentoo), 1888);
+
+        // Real-machine 512 MiB KVM guest under Linux 7.3 Live (429 MiB MemTotal,
+        // 274 MiB MemAvailable before apk add, 216 MiB after apk add) passes
+        // Alpine/Debian while starved (<176 MiB) and 384 MiB guests stay blocked.
+        let vps_512_pre = MemorySnapshot {
+            total_bytes: 429 * MIB,
+            available_bytes: 274 * MIB,
+        };
+        let vps_512_post = MemorySnapshot {
+            total_bytes: 430 * MIB,
+            available_bytes: 216 * MIB,
+        };
+        let vps_512_starved = MemorySnapshot {
+            total_bytes: 430 * MIB,
+            available_bytes: 160 * MIB,
+        };
+        assert!(validate_live_memory(&InstallPlan::new(Target::Alpine), vps_512_pre, 0).is_ok());
+        assert!(validate_live_memory(&InstallPlan::new(Target::Debian), vps_512_pre, 0).is_ok());
+        assert!(validate_live_memory(&InstallPlan::new(Target::Debian), vps_512_post, 0).is_ok());
+        assert!(
+            validate_live_memory(&InstallPlan::new(Target::Debian), vps_512_starved, 0).is_err()
+        );
+        assert!(validate_live_memory(&InstallPlan::new(Target::Arch), vps_512_pre, 0).is_err());
+
+        // Debian probe budget fits within OpenRC's 20% /run tmpfs (~86 MiB) on
+        // 512 MiB guests while keeping the stricter 96/192 MiB budget at >= 1 GiB.
+        assert_eq!(debian_probe_budget(vps_512_post), (72 * MIB, 144 * MIB));
+        let vps_1024 = MemorySnapshot {
+            total_bytes: 950 * MIB,
+            available_bytes: 700 * MIB,
+        };
+        assert_eq!(debian_probe_budget(vps_1024), (96 * MIB, 192 * MIB));
+
+        let vps_384 = MemorySnapshot {
+            total_bytes: 340 * MIB,
+            available_bytes: 250 * MIB,
+        };
+        assert!(validate_live_memory(&InstallPlan::new(Target::Alpine), vps_384, 0).is_err());
+
+        // Real-machine 2048 MiB KVM guest under Linux 7.3 Live (1976 MiB MemTotal,
+        // 1731 MiB MemAvailable) passes Gentoo, while 1536 MiB stays blocked.
+        let vps_2048 = MemorySnapshot {
+            total_bytes: 1976 * MIB,
+            available_bytes: 1731 * MIB,
+        };
+        assert!(validate_live_memory(&InstallPlan::new(Target::Gentoo), vps_2048, 0).is_ok());
+        let vps_1536 = MemorySnapshot {
+            total_bytes: 1450 * MIB,
+            available_bytes: 1200 * MIB,
+        };
+        assert!(validate_live_memory(&InstallPlan::new(Target::Gentoo), vps_1536, 0).is_err());
     }
 
     #[test]
