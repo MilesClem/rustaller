@@ -359,7 +359,6 @@ fn live_packages(plan: &crate::model::InstallPlan) -> Result<Vec<&'static str>, 
         "ca-certificates",
         "curl",
         "gnupg",
-        "util-linux",
         "findmnt",
         "lsblk",
         "blkid",
@@ -367,6 +366,7 @@ fn live_packages(plan: &crate::model::InstallPlan) -> Result<Vec<&'static str>, 
         "umount",
         "util-linux-misc",
         "parted",
+        "partx",
         "wipefs",
         plan.system.root_filesystem.maintenance_package(),
         "coreutils",
@@ -479,13 +479,9 @@ pub fn bootstrap<R: CommandRunner>(
                     .deadline(Duration::from_secs(2 * 3600)),
             )?;
         }
-        Target::Debian => super::debian::bootstrap_checked(
-            runner,
-            root,
-            &assets.work,
-            &manifest.debian_codename,
-            None,
-        )?,
+        Target::Debian => {
+            super::debian::bootstrap_checked(runner, root, &assets.work, &manifest.debian_codename)?
+        }
         Target::Arch => rolling::bootstrap_arch_rootfs(
             runner,
             root,
@@ -580,20 +576,39 @@ pub(crate) fn configure<R: CommandRunner>(
             }
             Target::Debian => {
                 super::debian::write_apt_sources(root, &manifest.debian_codename, None)?;
-                let packages = super::debian::apt_package_list_for_plan(plan.plan(), &[])?;
-                super::debian::install_apt_packages(runner, root, &packages)?;
                 write_target(
                     root,
                     "etc/initramfs-tools/conf.d/rustaller",
                     b"MODULES=most\n",
                     0o644,
                 )?;
-                chroot_checked(
-                    runner,
+                // Skip Translation-* downloads and per-file dpkg fsync stalls during
+                // Live installation; the target root is synced and unmounted before
+                // reboot, and this temporary drop-in is removed immediately after apt.
+                let live_apt_conf = root.join("etc/apt/apt.conf.d/99-rustaller-live-install");
+                write_target(
                     root,
-                    ["update-initramfs", "-u", "-k", "all"],
-                    "debian-target-initramfs",
+                    "etc/apt/apt.conf.d/99-rustaller-live-install",
+                    b"Acquire::Languages \"none\";\nDPkg::Options { \"--force-unsafe-io\"; };\n",
+                    0o644,
                 )?;
+                let packages = super::debian::apt_package_list_for_plan(plan.plan(), &[])?;
+                let apt_result = super::debian::install_apt_packages(runner, root, &packages);
+                let _ = fs::remove_file(&live_apt_conf);
+                apt_result?;
+                for version in installed_module_versions(root)? {
+                    let action = if root.join(format!("boot/initrd.img-{version}")).is_file() {
+                        "-u"
+                    } else {
+                        "-c"
+                    };
+                    chroot_checked(
+                        runner,
+                        root,
+                        ["update-initramfs", action, "-k", &version],
+                        "debian-target-initramfs",
+                    )?;
+                }
             }
             Target::Arch => {
                 super::cachyos::configure_repositories(runner, root, &assets.work)?;
@@ -2371,6 +2386,8 @@ mod runtime_tests {
         plan.hold = None;
         let packages = live_packages(&plan).unwrap();
         assert!(!packages.contains(&"gcc") && !packages.contains(&"musl-dev"));
+        assert!(!packages.contains(&"util-linux"));
+        assert!(packages.contains(&"partx"));
     }
 
     use crate::command::{CommandOutput, MockRunner};

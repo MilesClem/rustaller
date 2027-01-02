@@ -175,18 +175,29 @@ fn attempt(
         params[i..i + 4].copy_from_slice(&n.to_le_bytes());
     }
     params[0x1e8] = count as u8;
+    let e820_bytes = map.len().checked_mul(20).ok_or("E820 map overflow")?;
+    if 0x2d0usize
+        .checked_add(e820_bytes)
+        .is_none_or(|end| end > params.len())
+    {
+        return Err("E820 map exceeds Linux boot_params");
+    }
     unsafe {
         ptr::copy_nonoverlapping(
             map.as_ptr().cast::<u8>(),
             params.as_mut_ptr().add(0x2d0),
-            map.len() * 20,
+            e820_bytes,
         );
     }
     params[6] = 3;
     params[7] = 80;
     params[14] = 25;
     params[15] = 1; // VGA text screen_info
-    let line = unsafe { machine::ram(0x7000, cmd.len() as u32 + 1) };
+    let cmd_bytes = cmd.len().checked_add(1).ok_or("command line overflow")?;
+    if cmd_bytes > 0x7c00 - 0x7000 {
+        return Err("command line overlaps BIOS stage 1");
+    }
+    let line = unsafe { machine::ram(0x7000, cmd_bytes as u32) };
     line[..cmd.len()].copy_from_slice(cmd.as_bytes());
     line[cmd.len()] = 0;
     machine::message("Starting Linux\r\n", cfg.boot.serial);

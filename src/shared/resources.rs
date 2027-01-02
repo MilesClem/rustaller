@@ -165,17 +165,15 @@ fn live_recovery_reserve(total_bytes: u64) -> u64 {
 }
 
 fn debian_probe_budget(memory: MemorySnapshot) -> (u64, u64) {
-    // Measured Debian amd64 main debootstrap --print-debs workspace is ~55 MiB
-    // (~10 MiB compressed Packages.xz plus ~54 MiB unpacked Packages at peak).
-    // On 512 MiB Live guests OpenRC caps /run tmpfs at 20% (~86 MiB), so scale
-    // the probe workspace and resolver headroom by guest RAM while preserving
-    // recovery headroom.
+    // The streaming Debian probe downloads only signed InRelease (~200 KiB) and
+    // compressed main/binary-amd64/Packages.xz (~10 MiB) into /run and scans it
+    // through `xz -dc | grep` without unpacking ~55 MiB to tmpfs.
     let low_ram = memory.total_bytes < LOW_RAM_THRESHOLD;
-    let metadata_bytes = if low_ram { 72 * MIB } else { 96 * MIB };
-    let resolver_bytes = if low_ram { 24 * MIB } else { 32 * MIB };
+    let metadata_bytes = if low_ram { 24 * MIB } else { 32 * MIB };
+    let streaming_headroom = if low_ram { 24 * MIB } else { 32 * MIB };
     (
         metadata_bytes,
-        metadata_bytes + resolver_bytes + live_recovery_reserve(memory.total_bytes),
+        metadata_bytes + streaming_headroom + live_recovery_reserve(memory.total_bytes),
     )
 }
 
@@ -456,14 +454,14 @@ mod tests {
         );
         assert!(validate_live_memory(&InstallPlan::new(Target::Arch), vps_512_pre, 0).is_err());
 
-        // Debian probe budget fits within OpenRC's 20% /run tmpfs (~86 MiB) on
-        // 512 MiB guests while keeping the stricter 96/192 MiB budget at >= 1 GiB.
-        assert_eq!(debian_probe_budget(vps_512_post), (72 * MIB, 144 * MIB));
+        // Streaming Debian probe budget keeps /run tmpfs usage compact (~10 MiB
+        // compressed Packages.xz) with generous margin on 512 MiB guests.
+        assert_eq!(debian_probe_budget(vps_512_post), (24 * MIB, 96 * MIB));
         let vps_1024 = MemorySnapshot {
             total_bytes: 950 * MIB,
             available_bytes: 700 * MIB,
         };
-        assert_eq!(debian_probe_budget(vps_1024), (96 * MIB, 192 * MIB));
+        assert_eq!(debian_probe_budget(vps_1024), (32 * MIB, 128 * MIB));
 
         let vps_384 = MemorySnapshot {
             total_bytes: 340 * MIB,

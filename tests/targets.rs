@@ -110,6 +110,10 @@ mod debian {
                 .get(std::ffi::OsStr::new("DEBIAN_FRONTEND")),
             Some(&std::ffi::OsString::from("noninteractive"))
         );
+        assert_eq!(
+            runner.calls()[2].env.get(std::ffi::OsStr::new("INITRD")),
+            Some(&std::ffi::OsString::from("No"))
+        );
     }
 
     #[test]

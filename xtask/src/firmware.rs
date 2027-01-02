@@ -45,6 +45,7 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
         "BIOS Rust stage",
     )?;
     let obj = out.join("bios-mbr.o");
+    let mbr_elf = out.join("bios-mbr.elf");
     checked(
         Command::new(&assembler)
             .arg("--32")
@@ -55,11 +56,18 @@ pub fn build_bios(root: &Path, cargo: &OsStr, target_dir: &Path, out: &Path) -> 
     )?;
     checked(
         Command::new(&ld)
-            .args(["-m", "elf_i386", "-Ttext", "0x7c00", "--oformat", "binary"])
+            .args(["-m", "elf_i386", "-Ttext", "0x7c00", "--build-id=none"])
             .arg(&obj)
             .arg("-o")
-            .arg(out.join("mbr.bin")),
+            .arg(&mbr_elf),
         "BIOS bootstrap link",
+    )?;
+    checked(
+        Command::new(&objcopy)
+            .args(["-O", "binary", "-j", ".text"])
+            .arg(&mbr_elf)
+            .arg(out.join("mbr.bin")),
+        "BIOS bootstrap extraction",
     )?;
     let elf = target_dir.join(target).join("release/rushb-bios");
     let header = fs::read(&elf).map_err(|e| e.to_string())?;
